@@ -1,0 +1,8 @@
+Infinite
+Assistente pessoal local.
+
+Uso exclusivo e pessoal. Não redistribuir, não publicar e não oferecer
+como serviço a terceiros.
+
+O instalador coloca o programa em Program Files e os dados (memória,
+diário, configurações locais) em %LOCALAPPDATA%\Infinite.

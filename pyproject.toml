@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mapi"
+version = "0.1.0"
+description = "Assistente pessoal local com ferramentas e autorização explícita"
+requires-python = ">=3.11"
+dependencies = [
+  "httpx>=0.27",
+  "sympy>=1.12",
+  "pint>=0.23",
+  "torch>=2.9",
+  "Pillow>=10",
+]
+
+[project.optional-dependencies]
+server = [
+  "fastapi>=0.110",
+  "uvicorn[standard]>=0.29",
+  "cryptography>=42",
+  "qrcode>=7.4",
+]
+voice = [
+  "sounddevice>=0.4.6",
+  "numpy>=1.26",
+  "faster-whisper>=1.0",
+  "pyttsx3>=2.90",
+  "transformers>=4.57",
+]
+vision = ["opencv-python>=4.9"]
+docs = [
+  "pypdf>=4",
+  "av>=12",
+  "olefile>=0.46",
+  "xlrd>=2.0",
+]
+desktop = ["PySide6>=6.6"]
+pc = ["psutil>=5.9"]
+archives = [
+  "py7zr>=0.21",
+  "rarfile>=4.1",
+]
+generation = ["diffusers>=0.33", "transformers>=4.57", "accelerate>=1.0"]
+build = ["pyinstaller>=6.0"]
+
+[project.scripts]
+infinite = "mapi.cli:main"
+mapi = "mapi.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

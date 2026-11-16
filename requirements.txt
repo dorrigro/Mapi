@@ -1,0 +1,66 @@
+# Infinite — dependências Python.
+# Requer Python >= 3.11 (usa tomllib).
+#
+# Regra do projeto: nenhum programa externo e nenhuma LLM de terceiros. O
+# entendimento e a LLM do Infinite são do próprio projeto (src/mapi/intents.py,
+# nlu.py e lm/), treinados neste PC com `infinite --train`.
+#
+#   pip install -r requirements.txt
+#
+# Equivalente via pyproject (o torch com CUDA precisa do índice do PyTorch):
+#   pip install -e ".[server,desktop,docs]" --extra-index-url https://download.pytorch.org/whl/cu130
+# Os blocos comentados são opcionais: descomente ou use o extra indicado.
+
+# torch com CUDA 13.0 (driver NVIDIA >= 580). O build +cu130 tem versão maior
+# que o build só-CPU do PyPI, então o pip escolhe o de GPU.
+--extra-index-url https://download.pytorch.org/whl/cu130
+
+# ----------------------------------------------------------------- núcleo ----
+httpx>=0.27            # web, Home Assistant, Telegram
+sympy>=1.12            # ferramenta `math`
+pint>=0.23             # ferramenta `convert_units`
+torch>=2.9             # treino e inferência da LLM própria (src/mapi/lm)
+Pillow>=10             # análise própria de imagens, EXIF, GIF animado
+
+# --------------------------------------------- servidor + PWA  [server] ------
+# Necessário para `infinite --serve` e para aprovações no celular
+# (o padrão em config/mapi.toml é provider = "remote").
+fastapi>=0.110
+uvicorn[standard]>=0.29
+cryptography>=42       # certificado TLS local
+qrcode>=7.4            # QR de pareamento no terminal
+
+# ------------------------------------------ painel desktop  [desktop] --------
+PySide6>=6.6           # Infinite Control Panel
+
+# ----------------------------------------------- documentos  [docs] ---------
+pypdf>=4               # PDF
+av>=12                 # metadados de áudio/vídeo e MP4 (FFmpeg embutido no pacote)
+olefile>=0.46          # .doc e .ppt (Office 97–2003)
+xlrd>=2.0              # .xls (Excel 97–2003)
+
+# ---------------------------------------------- compactados  [archives] -----
+# py7zr>=0.21          # .7z
+# rarfile>=4.1         # .rar: lista o conteúdo; membros comprimidos não abrem
+
+# ------------------------------------------------------ voz  [voice] --------
+# Necessário para `infinite --voice`, transcrição e impressão vocal.
+# sounddevice>=0.4.6
+# numpy>=1.26
+# faster-whisper>=1.0
+# pyttsx3>=2.90
+
+# ------------------------------------------------ controle do PC  [pc] ------
+# psutil>=5.9          # CPU, disco e bateria em system_status
+
+# ----------------------------------------------------- visão  [vision] ------
+# opencv-python>=4.9   # webcam: camera, capture_photo, record_video
+
+# ----------------------------------- geração de imagem e vídeo  [generation]
+# Modelos de difusão (não são LLM); o Wan 2.1 usa o codificador de texto umT5.
+# diffusers>=0.33      # imagem (SD Turbo) e vídeo (Wan 2.1)
+# transformers>=4.57   # codificadores de texto dos pipelines de difusão
+# accelerate>=1.0
+
+# ------------------------------------------- empacotamento  [build] ---------
+# pyinstaller>=6.0     # scripts/build_exe.bat -> dist/InfiniteControlPanel

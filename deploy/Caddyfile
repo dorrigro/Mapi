@@ -1,0 +1,4 @@
+{$INFINITE_DOMAIN} {
+	encode gzip
+	reverse_proxy infinite:8765
+}

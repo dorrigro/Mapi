@@ -1,0 +1,158 @@
+# Configuração do Infinite — assistente pessoal híbrido.
+
+[identity]
+name = "Infinite"
+user = "Rodrigo"
+language = "pt-BR"
+# 0.0 = sempre sério; 0.25 = humor leve em ~1 de cada 4 respostas.
+humor = 0.25
+# Só o Rodrigo. Não é produto, não é serviço público, não atende a mais ninguém.
+personal_only = true
+# Meta honesta: o mais capaz possível neste PC — sem fingir ser "a IA mais avançada do mundo".
+ambition = "ser o assistente pessoal mais capaz possível neste PC"
+
+# Diretrizes permanentes. Quem aplica é src/mapi/directives.py (não é prompt).
+[directives]
+no_lie = true                 # não afirmar o que não aconteceu / não sabe
+no_hallucination = true       # não inventar fatos, arquivos, resultados ou códigos
+code_needs_consent = true     # código que o usuário não colou: explicar o propósito e esperar um sim
+personal_only = true          # existe só para o dono em [identity].user; nada além disso
+
+[storage]
+data_dir = "data"
+
+# ------------------------------------------------------------ CÉREBRO -------
+# Nada de LLM de terceiros. O Infinite entende os pedidos com:
+# 1. entendimento próprio (src/mapi/intents.py + nlu.py): padrões e um
+#    classificador TF-IDF em Python puro, prontos sem treino;
+# 2. a LLM própria (src/mapi/lm/): transformer escrito no projeto, com tokenizer
+#    e pesos treinados do zero neste PC por `infinite --train` e `infinite --train-web. Ela é consultada
+#    quando nenhum padrão casa e o classificador não passa de `trust`.
+[brain]
+checkpoint_dir = "data/modelos/infinite"
+device = "auto"               # auto | cuda | cpu
+trust = 0.85                  # acima disso o classificador decide sem consultar a LLM
+accept = 0.55                 # sem palpite firme da LLM, o classificador ainda vale acima disso
+min_confidence = 0.7          # probabilidade mínima da LLM para decidir sozinha (metade, se concordar e o classificador já passou de accept)
+max_new_tokens = 160
+temperature = 0.0             # 0 = sempre a resposta mais confiavel
+top_k = 0
+
+[brain.training]
+size = "pequeno"              # mini | pequeno | medio | grande
+steps = 3000
+batch_size = 32
+block_size = 384                 # tokens de contexto
+learning_rate = 6e-4
+dropout = 0.1
+warmup_steps = 100
+eval_every = 250
+vocab_size = 4096
+samples_per_intent = 400          # diálogos gerados por intenção
+# Coloque aqui textos seus (qualquer formato do read_document) e diálogos em
+# *.jsonl com {"user": "...", "assistant": "..."} para a LLM aprender.
+corpus_dir = "data/corpus"
+include_journal = false       # true = o diário (docs/diario) também entra no corpus
+seed = 1337
+
+# -------------------------------------------------------------- VOZ ---------
+[voice]
+enabled = true
+# No modo voz, o Infinite só responde depois de ouvir um destes nomes.
+wake_word = "infinite"
+wake_words = ["infinite", "infinit", "infiniti", "infinity", "infinito"]
+stt_model = "small"           # tiny | base | small | medium (faster-whisper)
+language = "pt-BR"
+# Voz falada: grave, um pouco mais grossa e suave (caráter de oratória pt-BR).
+# Não clona ninguém: MMS local (se transformers estiver instalado) ou SAPI + DSP.
+tts_backend = "auto"          # auto | mms | sapi
+tts_model = "facebook/mms-tts-por"
+tts_rate = 158                # SAPI: mais lento que o padrão ~200
+tts_pitch = -3                # semitons abaixo (mais grosso)
+tts_lowpass_hz = 5200         # corta o brilho (mais suave)
+listen_seconds = 6            # duração máxima de uma fala
+silence_ms = 800              # silêncio que encerra a fala
+
+# ----------------------------------------------------------- BUSCA ----------
+[search]
+provider = "duckduckgo"       # duckduckgo | tavily | brave
+max_results = 8
+past_chats = true             # busca nas conversas gravadas neste PC (desliga em Ajustes)
+# Papel do web search da Claude Sonnet 5.5 (src/mapi/websearch.py):
+max_uses = 5                  # buscas por turno; a que falha também conta
+dynamic_filtering = true      # lê as primeiras páginas e cita só os trechos ligados à pergunta
+filter_pages = 3              # quantas páginas ler para filtrar
+# allowed_domains = []        # só estes domínios; aceita caminho: "example.com/blog"
+# blocked_domains = []        # ou nunca estes. Um dos dois, não ambos.
+# [search.user_location]      # aproximada; entra na consulta "perto de mim" e no Brave
+# city = "Curitiba"
+# region = "Paraná"
+# country = "BR"
+# timezone = "America/Sao_Paulo"
+
+# ------------------------------------------------------ APROVAÇÕES ----------
+# remote   = botões no celular via servidor local (sem chave nenhuma)
+# console  = pergunta no terminal
+[approvals]
+provider = "remote"
+timeout_seconds = 180
+
+# --------------------------------------------------------- SERVIDOR ---------
+# `infinite --serve` ou `--desktop` sobe HTTPS na LAN: /pc, / e /watch.
+# Com personal_only, a internet de fora fica bloqueada mesmo se allow_public = true.
+[server]
+host = "0.0.0.0"
+port = 8765
+tls = true
+allow_public = false
+
+# -------------------------------------------------- INTEGRAÇÕES -------------
+
+[integrations.home_assistant]
+url = ""                      # ex.: http://homeassistant.local:8123
+token_env = "MAPI_HA_TOKEN"
+
+
+# ------------------------------------------------------------ DIÁRIO ------
+# Um arquivo Markdown por dia, em ordem cronológica, com conversas,
+# ferramentas, aprovações e erros. Segredos são redigidos automaticamente.
+[journal]
+enabled = true
+directory = "docs/diario"
+
+# ------------------------------------------------------- GERAÇÃO LOCAL ------
+# Imagens/vídeo dentro do processo do Infinite (diffusers + PyTorch), sem
+# programa externo, chave de API ou licença paga. `procedural` sempre funciona e
+# gera arte vetorial SVG (não é IA). Para IA: pip install -e ".[generation]".
+# Os pesos vêm do Hugging Face no primeiro uso.
+[generation]
+enabled = true
+backend = "auto"                 # auto | diffusers | procedural
+diffusers_model = "stabilityai/sd-turbo"
+diffusers_guidance = 0.0
+diffusers_video_model = "Wan-AI/Wan2.1-T2V-1.3B-Diffusers"
+diffusers_video_guidance = 5.0
+output_dir = "data/geracoes"
+width = 1024
+height = 1024
+steps = 24
+video_width = 832
+video_height = 480
+frames = 33                      # arredondado para 8k+1 no diffusers
+fps = 16
+
+# ---------------------------------------------------------- ARQUIVOS --------
+# Leitura ampla (read_document), tudo no mesmo processo: PDF com pypdf;
+# .doc/.ppt com olefile; .xls com xlrd; áudio/vídeo com av; imagens analisadas
+# pelo próprio Infinite (Pillow: cores, brilho, nitidez, EXIF); transcrição com
+# faster-whisper.
+[documents]
+max_chars = 12000
+max_entry_mb = 40
+
+
+#----------------------------------------------------- REA -------------------
+#Leitura de código fonte e documentações de qualquer app pedido;
+#O MCP utiliza esquemas de entrada compactos por padrão para reduzir a sobrecarga de contexto;
+#Atualização de REA;
+#Esquemas de saída completos são anunciados por padrão.

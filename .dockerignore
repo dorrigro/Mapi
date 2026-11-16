@@ -1,0 +1,11 @@
+.venv
+.git
+data
+docs/diario
+**/__pycache__
+*.pyc
+tests
+*.egg-info
+dist
+build
+.cursor

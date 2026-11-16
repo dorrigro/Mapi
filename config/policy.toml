@@ -1,0 +1,406 @@
+# Política de permissões. O freio vive aqui, não no prompt.
+#
+# Níveis:
+#   0 = automático (leitura, sem efeito colateral)
+#   1 = automático + notificação (reversível)
+#   2 = exige aprovação explícita (consequente)
+#   3 = exige aprovação + código digitado (destrutivo)
+#
+# Regras de caminho (paths_allow / paths_deny) e de campo (field + allow/deny)
+# são verificadas ANTES da aprovação: se falharem, a ação é negada de vez,
+# mesmo que o modelo insista ou o usuário aprove.
+
+[defaults]
+unknown_tool = "deny"
+unknown_tool_level = 3
+
+# ------------------------------------------------------------- LEITURA ------
+[tools.web_search]
+level = 0
+
+[tools.live_search]
+level = 0
+
+[tools.live_search_status]
+level = 0
+
+[tools.web_fetch]
+level = 0
+
+[tools.calc]
+level = 0
+
+[tools.memory_search]
+level = 0
+
+[tools.conversation_search]
+level = 0
+
+[tools.recent_chats]
+level = 0
+
+[tools.tool_search]
+level = 0
+
+[tools.file_search]
+level = 0
+paths_allow = ["~", "C:/Users/rodri/Mapi", "C:/Users/rodri/OneDrive/Área de Trabalho/Mapi"]
+paths_deny = [
+  "~/.ssh", "~/.aws", "~/.gnupg", "~/.kube", "~/.config",
+]
+
+[tools.find_in_page]
+level = 0
+
+[tools.url_context]
+level = 0
+
+[tools.maps_search]
+level = 0
+
+[tools.image_search]
+level = 0
+
+[tools.video_search]
+level = 0
+
+[tools.element_search]
+level = 0
+
+[tools.element_save]
+level = 0
+
+[tools.motion_search]
+level = 0
+
+[tools.voice_search]
+level = 0
+
+[tools.avatar_search]
+level = 0
+
+[tools.avatar_save]
+level = 0
+
+[tools.template_search]
+level = 0
+
+[tools.template_save]
+level = 0
+
+[tools.audio_search]
+level = 0
+
+[tools.math]
+level = 0
+
+[tools.convert_units]
+level = 0
+
+[tools.constant]
+level = 0
+
+[tools.wiki]
+level = 0
+
+[tools.geo]
+level = 0
+
+[tools.earthquakes]
+level = 0
+
+[tools.dns_lookup]
+level = 0
+
+[tools.tls_certificate]
+level = 0
+
+[tools.http_headers]
+level = 0
+
+[tools.hash_data]
+level = 0
+
+[tools.scan_file]
+level = 0
+
+[tools.list_quarantine]
+level = 0
+
+[tools.security_status]
+level = 0
+
+[tools.security_events]
+level = 0
+
+[tools.privacy_policy]
+level = 0
+
+[tools.train_status]
+level = 0
+
+[tools.train_show]
+level = 0
+
+[tools.reminder_list]
+level = 0
+
+[tools.system_status]
+level = 0
+
+[tools.config_get]
+level = 0
+
+[tools.internet_status]
+level = 0
+
+[tools.window_list]
+level = 0
+
+# Subagentes: a ferramenta só divide o pedido. Cada tarefa passa por este mesmo
+# arquivo dentro do subagente, com o nível da ferramenta que ela usar.
+[tools.delegate]
+level = 0
+
+[tools.fs_read]
+level = 0
+paths_allow = ["~", "C:/Users/rodri/Mapi", "C:/Users/rodri/OneDrive/Área de Trabalho/Mapi"]
+paths_deny = [
+  "~/.ssh", "~/.aws", "~/.gnupg", "~/.kube", "~/.config",
+  "~/AppData/Roaming/Microsoft/Credentials",
+  "~/AppData/Local/Microsoft/Credentials",
+]
+
+[tools.read_document]
+level = 0
+paths_allow = ["~", "C:/Users/rodri/Mapi", "C:/Users/rodri/OneDrive/Área de Trabalho/Mapi"]
+paths_deny = [
+  "~/.ssh", "~/.aws", "~/.gnupg", "~/.kube", "~/.config",
+  "~/AppData/Roaming/Microsoft/Credentials",
+  "~/AppData/Local/Microsoft/Credentials",
+]
+
+[tools.fs_list]
+level = 0
+paths_allow = ["~", "C:/Users/rodri/Mapi", "C:/Users/rodri/OneDrive/Área de Trabalho/Mapi"]
+paths_deny = [".ssh", ".aws", ".gnupg", ".kube"]
+
+[tools.fs_glob]
+level = 0
+paths_allow = ["~", "C:/Users/rodri/Mapi", "C:/Users/rodri/OneDrive/Área de Trabalho/Mapi"]
+paths_deny = [
+  "~/.ssh", "~/.aws", "~/.gnupg", "~/.kube", "~/.config",
+]
+
+[tools.fs_grep]
+level = 0
+paths_allow = ["~", "C:/Users/rodri/Mapi", "C:/Users/rodri/OneDrive/Área de Trabalho/Mapi"]
+paths_deny = [
+  "~/.ssh", "~/.aws", "~/.gnupg", "~/.kube", "~/.config",
+]
+
+[tools.code_explore]
+level = 0
+paths_allow = ["~", "C:/Users/rodri/Mapi", "C:/Users/rodri/OneDrive/Área de Trabalho/Mapi"]
+paths_deny = [
+  "~/.ssh", "~/.aws", "~/.gnupg", "~/.kube", "~/.config",
+]
+
+# --------------------------------------------------------- REVERSÍVEL ------
+[tools.memory_save]
+level = 1
+
+[tools.mark_file]
+level = 1
+
+[tools.report_threat]
+level = 1
+
+# Estudar na internet: lê fontes públicas e grava o resumo em data/.
+[tools.train_from_web]
+level = 1
+
+# Engenharia: gera DXF/SCAD/STL/memorial em pastas próprias do Infinite.
+[tools.cad_floorplan]
+level = 1
+
+[tools.openscad_model]
+level = 1
+
+[tools.engineering_project]
+level = 1
+
+[tools.simulate_project]
+level = 0
+
+# Lembretes ficam em data/scheduler.db e disparam enquanto o Infinite estiver aberto.
+[tools.reminder_create]
+level = 1
+
+[tools.reminder_cancel]
+level = 1
+
+[tools.clipboard_write]
+level = 1
+
+[tools.lock_screen]
+level = 1
+
+# Só traz a janela para frente; não digita nem clica.
+[tools.window_focus]
+level = 1
+
+# Escrever arquivo é reversível no escopo; código novo (.py, .js, …) ainda
+# passa pelas diretrizes: o agente explica para que seria e espera um sim.
+[tools.fs_write]
+level = 1
+paths_allow = ["C:/Users/rodri/Mapi", "C:/Users/rodri/OneDrive/Área de Trabalho/Mapi", "~/Documents/Mapi", "~/Desktop/Mapi", "~/Documents/Infinite", "~/Desktop/Infinite"]
+paths_deny = [".ssh", ".aws", ".gnupg", ".git/config", ".env"]
+
+# --------------------------------------------------------- CONSEQUENTE -----
+# Executar código gerado é consequente: não é sandbox de verdade.
+# Código que o usuário não colou exige consentimento prévio (diretrizes),
+# além desta aprovação. Se você aceitar o risco, mude para level = 1.
+[tools.python_exec]
+level = 2
+
+[tools.shell]
+level = 2
+field = "command"
+# Allowlist: só estes formatos passam. Qualquer outro comando é negado.
+allow = [
+  "git status*", "git diff*", "git log*", "git add*", "git commit*", "git branch*",
+  "dir", "dir *", "Get-ChildItem*", "Get-Content*", "Select-String*",
+  "python *", "py *", "pip *", "node *", "npm *", "npx *",
+  "winget list*", "where *", "Get-Command*",
+]
+deny = [
+  "*rm -rf*", "*Remove-Item*", "*del /*", "*format*", "*reg *", "*regedit*",
+  "*shutdown*", "*Restart-Computer*", "*Stop-Computer*", "*Set-ExecutionPolicy*",
+  "*Invoke-Expression*", "*iex *", "*net user*", "*netsh*", "*bcdedit*",
+]
+
+[tools.send_message]
+level = 2
+
+[tools.ha_call]
+level = 2
+
+# Câmera ativa hardware e vê o ambiente: nível 2 por padrão.
+[tools.camera]
+level = 2
+
+# Tela e área de transferência podem mostrar senhas e conversas abertas.
+[tools.screenshot]
+level = 2
+
+[tools.clipboard_read]
+level = 2
+
+# Automação de interface (UI Automation). Ler os controles mostra o que está na
+# tela; acionar e preencher falam com qualquer aplicativo aberto.
+[tools.ui_inspect]
+level = 2
+
+[tools.ui_click]
+level = 2
+
+[tools.ui_type]
+level = 2
+
+[tools.quarantine_file]
+level = 2
+
+[tools.release_file]
+level = 2
+
+[tools.download_file]
+level = 2
+
+# Bloquear IP no servidor do Infinite pode trancar o seu próprio celular para fora.
+[tools.block_ip]
+level = 2
+
+# ------------------------------------------------------------- CASA ---------
+[tools.ha_state]
+level = 0
+
+[tools.home_list]
+level = 0
+
+[tools.home_discover]
+level = 0
+
+[tools.home_set]
+level = 2
+
+# Fechadura/alarme/portão: aprovação + código digitado.
+[tools.home_secure]
+level = 3
+
+# -------------------------------------------------------- INTEGRAÇÕES -------
+[tools.detect_integrations]
+level = 0
+
+[tools.editor_recent]
+level = 0
+
+[tools.read_email]
+level = 0
+
+[tools.search_email]
+level = 0
+
+[tools.media_search]
+level = 0
+
+[tools.where_to_watch]
+level = 0
+
+[tools.open_app]
+level = 1
+
+[tools.open_file]
+level = 2
+paths_allow = ["~", "C:/Users/rodri/Mapi", "C:/Users/rodri/OneDrive/Área de Trabalho/Mapi"]
+paths_deny = [
+  "~/.ssh", "~/.aws", "~/.gnupg", "~/.kube", "~/.config",
+  "~/AppData/Roaming/Microsoft/Credentials",
+  "~/AppData/Local/Microsoft/Credentials",
+]
+
+# ------------------------------------------------------- GERAÇÃO LOCAL ------
+# Gerar imagem escreve um arquivo; gerar vídeo consome GPU/tempo e pede confirmação.
+[tools.generation_status]
+level = 0
+
+[tools.generate_image]
+level = 1
+
+[tools.generate_video]
+level = 2
+
+
+[tools.browser_open]
+level = 1
+
+[tools.editor_open]
+level = 1
+
+[tools.send_email]
+level = 2
+
+[tools.whatsapp_send]
+level = 2
+
+[tools.config_set]
+level = 2
+
+[tools.keep_online]
+level = 1
+
+[tools.pip_install]
+level = 2
+
+[tools.install_app]
+level = 2

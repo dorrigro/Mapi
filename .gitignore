@@ -1,0 +1,20 @@
+# estado local: memória, auditoria, código executado
+data/
+# diário contém conversas privadas — não versionar por padrão
+docs/diario/
+.env
+# configuração de outra ferramenta, com chave de API dentro
+opencode.json
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+
+# editor
+.vscode/
+.idea/

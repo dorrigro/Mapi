@@ -1,0 +1,227 @@
+"""HUD do Infinite: faixa pequena, sem moldura e sempre visível (`infinite --hud`).
+
+Mostra relógio, estado do PC e do cérebro, o próximo lembrete e a última
+resposta, com um campo para mandar um pedido ao mesmo agente do REPL. Arraste
+para mover; Esc recolhe a resposta; o × fecha. Autorizações de nível 2 e 3
+aparecem como diálogo deste PC (`DesktopApprover`), igual ao painel.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import threading
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QPoint, Qt, QTimer, Signal
+from PySide6.QtGui import QFont, QGuiApplication, QKeySequence, QShortcut
+from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
+
+from .. import hud as hud_data
+
+WIDTH = 440
+MARGIN = 18
+_STYLE = """
+#hud { background: rgba(5, 8, 12, 225); border: 1px solid rgba(79, 209, 197, 120); border-radius: 14px; }
+QLabel { color: #d8e6f2; background: transparent; }
+#name { color: #4fd1c5; font-weight: 700; letter-spacing: 3px; }
+#clock { color: #ffffff; font-size: 22px; font-weight: 600; }
+#dim { color: #8fa3b5; }
+#trace { color: #4fd1c5; }
+#answer { color: #d8e6f2; }
+QLineEdit { background: rgba(21, 28, 36, 235); color: #d8e6f2; border: 1px solid #22303c; border-radius: 8px;
+            padding: 7px 10px; selection-background-color: #4fd1c5; selection-color: #05080c; }
+QLineEdit:focus { border-color: #4fd1c5; }
+QPushButton { background: transparent; color: #8fa3b5; border: none; font-size: 16px; padding: 0 4px; }
+QPushButton:hover { color: #ffffff; }
+"""
+
+
+class _Bridge(QObject):
+    answered = Signal(str)
+    traced = Signal(str)
+
+
+class Hud(QWidget):
+    def __init__(self, cfg, agent):
+        super().__init__()
+        self.cfg = cfg
+        self.agent = agent
+        self.bridge = _Bridge()
+        self.bridge.answered.connect(self._show_answer)
+        self.bridge.traced.connect(self._show_trace)
+        self._drag: QPoint | None = None
+        self._busy = False
+
+        self.setWindowTitle("Infinite HUD")
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setFixedWidth(WIDTH)
+        self.setStyleSheet(_STYLE)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        panel = QFrame()
+        panel.setObjectName("hud")
+        outer.addWidget(panel)
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(16, 12, 16, 14)
+        layout.setSpacing(6)
+
+        top = QHBoxLayout()
+        self.name = QLabel()
+        self.name.setObjectName("name")
+        self.date = QLabel()
+        self.date.setObjectName("dim")
+        self.clock = QLabel()
+        self.clock.setObjectName("clock")
+        close = QPushButton("×")
+        close.setToolTip("Fechar o HUD")
+        close.clicked.connect(self.close)
+        top.addWidget(self.name)
+        top.addStretch()
+        top.addWidget(self.date)
+        top.addWidget(self.clock)
+        top.addWidget(close)
+        layout.addLayout(top)
+
+        self.status = QLabel()
+        self.status.setObjectName("dim")
+        layout.addWidget(self.status)
+        self.reminder = QLabel()
+        self.reminder.setWordWrap(True)
+        layout.addWidget(self.reminder)
+        self.trace = QLabel()
+        self.trace.setObjectName("trace")
+        self.trace.setWordWrap(True)
+        layout.addWidget(self.trace)
+        self.answer = QLabel()
+        self.answer.setObjectName("answer")
+        self.answer.setWordWrap(True)
+        self.answer.setTextFormat(Qt.PlainText)
+        self.answer.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        layout.addWidget(self.answer)
+
+        self.input = QLineEdit()
+        self.input.setPlaceholderText("Peça ao Infinite…  (Enter envia, Esc recolhe)")
+        self.input.returnPressed.connect(self.send)
+        layout.addWidget(self.input)
+
+        QShortcut(QKeySequence(Qt.Key_Escape), self).activated.connect(self.collapse)
+
+        previous = agent.on_event
+
+        def on_event(kind: str, data) -> None:
+            previous(kind, data)
+            if kind == "tool":
+                self.bridge.traced.emit(f"→ {data[0]}")
+            elif kind == "denied":
+                self.bridge.traced.emit(f"⛔ {data[0]}: {data[1]}")
+
+        agent.on_event = on_event
+
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(2000)
+        self.refresh()
+        self.collapse()
+
+    # ------------------------------------------------------------- estado
+    def refresh(self) -> None:
+        snap = hud_data.snapshot(self.cfg, self.agent)
+        self.name.setText(snap["name"].upper())
+        self.date.setText(snap["date"])
+        self.clock.setText(snap["clock"])
+        self.status.setText(hud_data.status_line(snap))
+        reminder = snap.get("reminder")
+        self.reminder.setText(f"⏰ {reminder}" if reminder else "")
+        self.reminder.setVisible(bool(reminder))
+
+    def collapse(self) -> None:
+        self.trace.setVisible(False)
+        self.answer.setVisible(False)
+        self.adjustSize()
+
+    def _show_trace(self, text: str) -> None:
+        self.trace.setText(text)
+        self.trace.setVisible(True)
+        self.adjustSize()
+
+    def _show_answer(self, text: str) -> None:
+        self._busy = False
+        self.input.setEnabled(True)
+        self.input.setFocus()
+        shown = text if len(text) <= 900 else text[:900] + "…"
+        self.answer.setText(shown)
+        self.answer.setVisible(True)
+        self.adjustSize()
+
+    # -------------------------------------------------------------- pedido
+    def send(self) -> None:
+        text = self.input.text().strip()
+        if not text or self._busy:
+            return
+        self._busy = True
+        self.input.clear()
+        self.input.setEnabled(False)
+        self._show_trace("…")
+        self.answer.setVisible(False)
+
+        def work() -> None:
+            try:
+                answer = self.agent.run(text)
+            except Exception as exc:  # noqa: BLE001 — erro do agente aparece no HUD, não o derruba
+                answer = f"Erro: {type(exc).__name__}: {exc}"
+            self.bridge.answered.emit(str(answer))
+
+        threading.Thread(target=work, daemon=True, name="infinite-hud").start()
+
+    # --------------------------------------------------------------- mover
+    def mousePressEvent(self, event) -> None:  # noqa: N802 — API do Qt
+        if event.button() == Qt.LeftButton:
+            self._drag = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if self._drag is not None and event.buttons() & Qt.LeftButton:
+            self.move(event.globalPosition().toPoint() - self._drag)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        self._drag = None
+
+    def place(self) -> None:
+        screen = QGuiApplication.primaryScreen()
+        if screen is None:
+            return
+        area = screen.availableGeometry()
+        self.move(area.right() - self.width() - MARGIN, area.top() + MARGIN)
+
+
+def run_hud(cfg, agent) -> int:
+    from .core.approver import DesktopApprover
+    from .main import setup_env
+
+    setup_env()
+    app = QApplication.instance() or QApplication(sys.argv)
+    app.setApplicationName("Infinite")
+    app.setFont(QFont("Segoe UI", 10))
+    agent.broker.approver = DesktopApprover()
+    window = Hud(cfg, agent)
+    window.place()
+    window.show()
+    shot = os.environ.get("INFINITE_SHOT")
+    if shot:
+        # Captura para conferência: manda um pedido de verdade e fotografa a resposta.
+        def ask() -> None:
+            window.input.setText("quanto é 17% de 4.320?")
+            window.send()
+
+        def capture() -> None:
+            window.refresh()
+            dest = Path(shot)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            window.grab().save(str(dest))
+            app.quit()
+
+        QTimer.singleShot(600, ask)
+        QTimer.singleShot(4500, capture)
+    return app.exec()

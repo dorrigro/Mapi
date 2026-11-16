@@ -1,0 +1,49 @@
+# Infinite 24/7. Caddy termina HTTPS (Let's Encrypt) no domínio.
+# Copie .env.example para .env e preencha INFINITE_DOMAIN.
+#
+# GPU: instale o NVIDIA Container Toolkit. Sem GPU, o NLU segue; treino e
+# geração de imagem/vídeo ficam lentos ou desligados.
+#
+#   cd deploy
+#   docker compose up -d --build
+
+services:
+  infinite:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    environment:
+      INFINITE_SERVER_MODE: cloud
+      INFINITE_DOMAIN: ${INFINITE_DOMAIN:-}
+      INFINITE_EMAIL_PASSWORD: ${INFINITE_EMAIL_PASSWORD:-}
+      MAPI_HA_TOKEN: ${MAPI_HA_TOKEN:-}
+      MAPI_SEARCH_KEY: ${MAPI_SEARCH_KEY:-}
+    volumes:
+      - infinite-data:/app/data
+      - infinite-journal:/app/docs/diario
+    expose:
+      - "8765"
+    # Descomente se a VM tiver NVIDIA Container Toolkit:
+    # gpus: all
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - infinite
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      INFINITE_DOMAIN: ${INFINITE_DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  infinite-data:
+  infinite-journal:
+  caddy-data:
+  caddy-config:
