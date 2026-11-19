@@ -100,7 +100,11 @@ class SettingsView(QWidget):
         index = max(0, self.backend.findText(backend))
         self.backend.setCurrentIndex(index)
         self.rate.setText(str(voice.get("tts_rate", 158)))
-        self.pitch.setText(str(voice.get("tts_pitch", -3)))
+        from mapi.tts import voice_settings
+
+        # O tom mostrado é o do perfil de voz (ex.: "profunda" = -5), a menos que você tenha fixado outro.
+        self._shown_pitch = str(voice_settings(voice)["tts_pitch"])
+        self.pitch.setText(self._shown_pitch)
         provider = str(search.get("provider", "duckduckgo"))
         self.search.setCurrentIndex(max(0, self.search.findText(provider)))
         self.results.setText(str(search.get("max_results", 5)))
@@ -115,7 +119,10 @@ class SettingsView(QWidget):
             runtime.apply_config("voice.wake_word", self.wake.text().strip() or "infinite")
             runtime.apply_config("voice.tts_backend", self.backend.currentText())
             runtime.apply_config("voice.tts_rate", self.rate.text().strip() or "158")
-            runtime.apply_config("voice.tts_pitch", self.pitch.text().strip() or "-3")
+            pitch = self.pitch.text().strip()
+            if pitch and pitch != getattr(self, "_shown_pitch", ""):
+                # Só grava se você mudou: senão o perfil de voz continua mandando no tom.
+                runtime.apply_config("voice.tts_pitch", pitch)
             runtime.apply_config("search.provider", self.search.currentText())
             runtime.apply_config("search.max_results", self.results.text().strip() or "5")
             runtime.apply_config("search.past_chats", self.past_chats.isChecked())

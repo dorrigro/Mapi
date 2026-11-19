@@ -23,19 +23,20 @@ WIDTH = 440
 MARGIN = 18
 ALERT_SECONDS = 60  # quanto tempo um lembrete ou aviso da casa fica visível
 _STYLE = """
-#alert { color: #f6c560; font-weight: 600; }
-#hud { background: rgba(5, 8, 12, 225); border: 1px solid rgba(79, 209, 197, 120); border-radius: 14px; }
-QLabel { color: #d8e6f2; background: transparent; }
-#name { color: #4fd1c5; font-weight: 700; letter-spacing: 3px; }
+#alert { color: #e879f9; font-weight: 600; }
+#hud { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(12, 18, 40, 232), stop:1 rgba(8, 5, 22, 232));
+       border: 1px solid rgba(62, 232, 255, 140); border-top: 2px solid #3ee8ff; border-radius: 16px; }
+QLabel { color: #e6f1ff; background: transparent; }
+#name { color: #3ee8ff; font-weight: 800; letter-spacing: 5px; }
 #clock { color: #ffffff; font-size: 22px; font-weight: 600; }
-#dim { color: #8fa3b5; }
-#trace { color: #4fd1c5; }
-#answer { color: #d8e6f2; }
-QLineEdit { background: rgba(21, 28, 36, 235); color: #d8e6f2; border: 1px solid #22303c; border-radius: 8px;
-            padding: 7px 10px; selection-background-color: #4fd1c5; selection-color: #05080c; }
-QLineEdit:focus { border-color: #4fd1c5; }
-QPushButton { background: transparent; color: #8fa3b5; border: none; font-size: 16px; padding: 0 4px; }
-QPushButton:hover { color: #ffffff; }
+#dim { color: #7d8cab; font-family: "Cascadia Mono", "Consolas", monospace; font-size: 8pt; }
+#trace { color: #a98bff; font-family: "Cascadia Mono", "Consolas", monospace; }
+#answer { color: #e6f1ff; }
+QLineEdit { background: rgba(6, 10, 22, 235); color: #e6f1ff; border: 1px solid #1f2d52; border-radius: 10px;
+            padding: 7px 10px; selection-background-color: #3ee8ff; selection-color: #04060d; }
+QLineEdit:focus { border-color: #3ee8ff; }
+QPushButton { background: transparent; color: #7d8cab; border: none; font-size: 16px; padding: 0 4px; }
+QPushButton:hover { color: #3ee8ff; }
 """
 
 

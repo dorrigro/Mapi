@@ -47,21 +47,21 @@ def setup_env() -> None:
 def apply_palette(app: QApplication) -> None:
     app.setStyle("Fusion")
     pal = QPalette()
-    bg = QColor("#05080c")
-    text = QColor("#d8e6f2")
-    panel = QColor("#0c1218")
+    bg = QColor("#04060d")
+    text = QColor("#e6f1ff")
+    panel = QColor("#0b1224")
     pal.setColor(QPalette.Window, bg)
     pal.setColor(QPalette.WindowText, text)
     pal.setColor(QPalette.Base, panel)
-    pal.setColor(QPalette.AlternateBase, QColor("#101820"))
+    pal.setColor(QPalette.AlternateBase, QColor("#121c36"))
     pal.setColor(QPalette.Text, text)
-    pal.setColor(QPalette.Button, QColor("#151c24"))
+    pal.setColor(QPalette.Button, QColor("#121c36"))
     pal.setColor(QPalette.ButtonText, text)
-    pal.setColor(QPalette.Highlight, QColor("#4fd1c5"))
-    pal.setColor(QPalette.HighlightedText, QColor("#05080c"))
+    pal.setColor(QPalette.Highlight, QColor("#3ee8ff"))
+    pal.setColor(QPalette.HighlightedText, QColor("#04060d"))
     pal.setColor(QPalette.ToolTipBase, panel)
     pal.setColor(QPalette.ToolTipText, text)
-    pal.setColor(QPalette.PlaceholderText, QColor("#6d8194"))
+    pal.setColor(QPalette.PlaceholderText, QColor("#7d8cab"))
     app.setPalette(pal)
 
 
@@ -130,7 +130,7 @@ class InfinitePanel(QMainWindow):
         self.stack.setObjectName("stack")
         root.addWidget(self.stack, 1)
 
-        self.order = ["home", "chat", "search", "devices", "memory", "settings", "status"]
+        self.order = ["home", "chat", "search", "devices", "house", "memory", "settings", "status"]
         self.views = {
             "home": HomeView(self.switch),
             "chat": ChatView(),

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 
@@ -61,5 +62,13 @@ class Bubble(QFrame):
         body.setWordWrap(True)
         body.setTextFormat(Qt.PlainText)
         body.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        # Bolha alinhada + texto com quebra: o Qt encolhe demais e corta a última
+        # palavra. A largura mínima vem da linha mais longa, até 560 px.
+        font = body.font()
+        font.setPointSizeF(11)  # o mesmo tamanho do #bubbleText no infinite.qss
+        body.setFont(font)
+        metrics = QFontMetrics(font)
+        longest = max((metrics.horizontalAdvance(line) for line in (text or " ").splitlines()), default=0)
+        body.setMinimumWidth(min(longest + 24, 560))
         layout.addWidget(who)
         layout.addWidget(body)

@@ -131,7 +131,9 @@ class HouseView(QWidget):
         self.devices.setRowCount(len(states))
         for row, state in enumerate(states):
             unit = state.attributes.get("unit_of_measurement") or ""
-            values = [state.entity_id, state.name, f"{state.state} {unit}".strip(), _short(state.last_changed)]
+            shown = {"unknown": "sem leitura", "unavailable": "fora do ar"}.get(state.state)
+            value = shown or f"{state.state} {unit}".strip()
+            values = [state.entity_id, state.name, value, _short(state.last_changed)]
             for col, value in enumerate(values):
                 self.devices.setItem(row, col, QTableWidgetItem(value))
             if state.domain in _SWITCHABLE:

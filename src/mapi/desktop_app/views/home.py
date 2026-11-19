@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
@@ -92,7 +94,9 @@ class HomeView(QWidget):
             )
         else:
             self.llm.set_data("NLU sozinho", engine.get("error") or "ainda sem checkpoint neste PC")
-        self.net.set_data(str(snap.get("data_dir") or "—"), snap.get("journal") or "")
+        data_dir = str(snap.get("data_dir") or "")
+        # Só o nome da pasta no valor; o caminho inteiro fica na linha de baixo.
+        self.net.set_data(Path(data_dir).name if data_dir else "—", data_dir or (snap.get("journal") or ""))
         facts = snap.get("facts") or []
         if facts:
             self.feed.setText("Memória recente:\n" + "\n".join(f"• {item}" for item in facts[:6]))

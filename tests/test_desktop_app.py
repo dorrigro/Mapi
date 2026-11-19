@@ -31,11 +31,13 @@ class DesktopUiTest(unittest.TestCase):
 
         cls.app = QApplication.instance() or QApplication([])
 
-    def test_panel_has_seven_pages_with_content(self):
+    def test_panel_has_every_sidebar_page_with_content(self):
         from mapi.desktop_app.main import InfinitePanel
 
         window = InfinitePanel()
-        self.assertEqual(window.stack.count(), 7)
+        # Toda página da barra lateral precisa abrir de verdade no painel.
+        self.assertEqual(window.order, [key for key, _title, _hint in PAGES])
+        self.assertEqual(window.stack.count(), len(PAGES))
         self.assertGreater(window.width(), 0)
         home = window.views["home"]
         self.assertTrue(home.brain.value.text())

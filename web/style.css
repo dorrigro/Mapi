@@ -1,14 +1,15 @@
 :root {
-  --bg: #05080c;
-  --panel: #0c1218;
-  --line: #1b2836;
-  --text: #d8e6f2;
-  --dim: #6d8194;
-  --accent: #4fd1c5;
-  --warn: #f6ad55;
-  --danger: #fc8181;
-  --user: #16324a;
-  --assistant: #0e1a22;
+  --bg: #04060d;
+  --panel: #0b1224;
+  --line: #1a2647;
+  --text: #e6f1ff;
+  --dim: #7d8cab;
+  --accent: #3ee8ff;
+  --accent-2: #8b5cf6;
+  --warn: #e879f9;
+  --danger: #ff6b8b;
+  --user: #16244a;
+  --assistant: #0e162c;
 }
 
 * { box-sizing: border-box; }
@@ -16,7 +17,10 @@
 html, body {
   margin: 0;
   height: 100%;
-  background: radial-gradient(1200px 700px at 50% -10%, #0b1a24 0%, var(--bg) 60%);
+  background:
+    radial-gradient(900px 500px at 15% -10%, rgba(62, 232, 255, 0.14) 0%, transparent 60%),
+    radial-gradient(900px 600px at 95% 0%, rgba(139, 92, 246, 0.16) 0%, transparent 55%),
+    var(--bg);
   color: var(--text);
   font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
   overscroll-behavior: none;

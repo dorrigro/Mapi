@@ -4,8 +4,8 @@
   "description": "Agente Infinite no relógio — o cérebro está no PC da casa",
   "start_url": "/watch",
   "display": "standalone",
-  "background_color": "#05080c",
-  "theme_color": "#05080c",
+  "background_color": "#04060d",
+  "theme_color": "#04060d",
   "icons": [
     {
       "src": "/icon.svg",

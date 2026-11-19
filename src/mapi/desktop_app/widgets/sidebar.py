@@ -1,7 +1,40 @@
 from __future__ import annotations
 
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QButtonGroup, QLabel, QPushButton, QVBoxLayout, QWidget
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QGraphicsDropShadowEffect,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+
+def _logo_pixmap() -> QPixmap | None:
+    """O ícone do Infinite (gerado por installer/make_icon.py), no .exe ou no código."""
+    bases = [Path(getattr(sys, "_MEIPASS", "")) / "styles", Path(__file__).resolve().parents[1] / "styles"]
+    for base in bases:
+        path = base / "logo.png"
+        if path.is_file():
+            pixmap = QPixmap(str(path))
+            if not pixmap.isNull():
+                return pixmap
+    return None
+
+
+def _glow(widget: QWidget, color: str, radius: int) -> None:
+    """Brilho de neon em volta do widget."""
+    effect = QGraphicsDropShadowEffect(widget)
+    effect.setColor(QColor(color))
+    effect.setBlurRadius(radius)
+    effect.setOffset(0, 0)
+    widget.setGraphicsEffect(effect)
 
 
 PAGES = [
@@ -27,9 +60,21 @@ class Sidebar(QWidget):
         layout.setContentsMargins(18, 22, 18, 18)
         layout.setSpacing(6)
 
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        pixmap = _logo_pixmap()
+        if pixmap is not None:
+            mark = QLabel()
+            mark.setPixmap(pixmap.scaled(40, 40, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            mark.setFixedSize(40, 40)
+            _glow(mark, "#8b5cf6", 28)
+            head.addWidget(mark)
         brand = QLabel("INFINITE")
         brand.setObjectName("logo")
-        layout.addWidget(brand)
+        _glow(brand, "#3ee8ff", 22)
+        head.addWidget(brand)
+        head.addStretch()
+        layout.addLayout(head)
         self.owner = QLabel("uso pessoal")
         self.owner.setObjectName("logoSub")
         self.owner.setWordWrap(True)
