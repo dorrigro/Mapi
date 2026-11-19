@@ -380,6 +380,11 @@ def to_expression(raw: str) -> str:
 
     expr = re.sub(r"(?<![\w.])\d{1,3}(?:\.\d{3})+(?:,\d+)?(?![\d.])|\d+,\d+", convert, expr)
     rules = [
+        # "divida 100 por 4", "multiplique 3 por 7", "some 2 com 5", "subtraia 3 de 10"
+        (r"^divid\w*\s+(.+?)\s+por\s+(.+)$", r"(\1)/(\2)"),
+        (r"^multipli\w*\s+(.+?)\s+por\s+(.+)$", r"(\1)*(\2)"),
+        (r"^som\w*\s+(.+?)\s+(?:com|e|mais)\s+(.+)$", r"(\1)+(\2)"),
+        (r"^subtrai\w*\s+(.+?)\s+de\s+(.+)$", r"(\2)-(\1)"),
         (r"(\d+(?:\.\d+)?)\s*(?:%|por cento)\s*(?:de|do|da|sobre)\s+", r"(\1/100)*"),
         (r"\braiz quadrada\s+d[eao]s?\s+(\d+(?:\.\d+)?|\([^)]*\))", r"sqrt(\1)"),
         (r"\braiz cubica\s+d[eao]s?\s+(\d+(?:\.\d+)?|\([^)]*\))", r"(\1)**(1/3)"),
@@ -1891,7 +1896,162 @@ def _window_focus(slots, text, folded):
     return {"title": title}
 
 
+_RULE_HEAD = re.compile(
+    r"\b(?:luz(?:es)?|lampadas?|tomadas?|tv|televisao|ventilador|ar|cortinas?|persianas?|ram|cpu|memoria|bateria|"
+    r"sensor|aparelho|[a-z_]+\.[a-z0-9_]+)\b|^tod[oa]s? (?:os |as )?dias?\b"
+)
+_RULE_TAIL = re.compile(
+    r"^(?:lig|deslig|acend|apag|altern|invert|abr|fech)\w*\s|^(?:ativ|aplic|us)\w*\s+(?:a\s+)?cena\b|"
+    r"^(?:me\s+)?(?:avis|notifi|alert)\w*"
+)
+
+
+def _automation_create(slots, text, folded):
+    rule = clean(slots.get("rule", ""))
+    if not rule:
+        raise Reject("sem regra")
+    args: Args = {"rule": rule}
+    if clean(slots.get("name", "")):
+        args["name"] = clean(slots["name"])
+    if "explicit" in slots:
+        return args
+    # Sem "crie a automação": só é automação se falar de aparelho/sensor/horário e de uma ação da casa.
+    plain = fold(rule)
+    head, _, tail = plain.partition(",")
+    if re.match(r"^quando eu\b", plain) or not _RULE_HEAD.search(head) or not _RULE_TAIL.match(tail.strip()):
+        raise Reject("não é regra da casa")
+    return args
+
+
+def _home_add(slots, text, folded):
+    name = _drop_articles(clean(slots.get("name", "")))
+    if not name:
+        raise Reject("sem nome")
+    args: Args = {"name": name}
+    if fold(name).startswith("sensor"):
+        args["domain"] = "sensor"
+    if slots.get("on") and slots.get("off"):
+        args["on_url"], args["off_url"] = clean(slots["on"]), clean(slots["off"])
+    if slots.get("topic"):
+        args["command_topic"] = slots["topic"].strip().rstrip(".,;")
+    if slots.get("state"):
+        args["state_topic"] = slots["state"].strip().rstrip(".,;")
+    return args
+
+
+def _hue_pair(slots, text, folded):
+    return {"host": slots["host"]} if slots.get("host") else {}
+
+
+def _named(key: str = "name"):
+    def extract(slots, text, folded):
+        value = _drop_articles(clean(slots.get("name", "")))
+        if not value:
+            raise Reject("sem nome")
+        return {key: value}
+
+    return extract
+
+
+def _automation_set(slots, text, folded):
+    name = clean(slots.get("name", ""))
+    if not name:
+        raise Reject("sem nome")
+    return {"name": name, "enabled": not re.match(r"(?:desativ|deslig|paus|suspend)", fold(slots.get("verb", "")))}
+
+
 TOOLS = [
+    # --------------------------------- núcleo da casa (antes dos verbos gerais)
+    Intent(
+        "automation_create", "criar uma automação da casa",
+        ("crie a automação: quando a luz da sala ligar, desligue a luz da cozinha",
+         "quando a ram passar de 90, me avise", "todo dia às 22:00, desligue a luz da sala",
+         "crie uma regra: quando a tomada do escritório desligar, me avise",
+         "quando a luz do quarto apagar, ative a cena noite"),
+        _p(r"^(?P<explicit>)(?:cri\w+|adicion\w+|nova|fac\w+|faz\w*)\s+(?:uma |a )?(?:automacao|regra)"
+           r"(?:\s+chamada\s+(?P<name>[^:,]+))?\s*[:,-]?\s*(?P<rule>.+)$",
+           r"^(?P<rule>(?:quando|sempre que|toda vez que|assim que)\s+.+,\s*.+)$",
+           r"^(?P<rule>tod[oa]s? (?:os |as )?dias? as \d.+,\s*.+)$"),
+        _automation_create, ("rule",),
+        ask={"rule": "Qual a regra? Por exemplo: quando a luz da sala ligar, desligue a luz da cozinha."},
+    ),
+    Intent(
+        "automation_list", "listar as automações",
+        ("quais automações eu tenho", "liste as automações", "mostre as regras da casa", "quais automações estão ativas"),
+        _p(r"^(?:quais|list\w*|mostr\w*|ver)\s+(?:as |minhas )?(?:automacoes|regras)"
+           r"(?: (?:que )?(?:eu )?tenho| da casa| ativas| estao ativas| existem)?$"),
+    ),
+    Intent(
+        "automation_set", "ligar ou desligar uma automação",
+        ("desative a automação {scene}", "ative a automação {scene}", "pause a regra {scene}"),
+        _p(rf"^(?P<verb>{V('ativ', 'reativ', 'lig', 'desativ', 'deslig', 'paus', 'suspend')})\s+(?:a )?(?:automacao|regra)\s+(?P<name>.+)$"),
+        _automation_set, ("name",),
+        ask={"name": "Qual automação?"},
+    ),
+    Intent(
+        "automation_remove", "apagar uma automação",
+        ("apague a automação {scene}", "remova a regra {scene}", "exclua a automação {scene}"),
+        _p(rf"^{V('remov', 'apag', 'exclu', 'delet')}\s+(?:a )?(?:automacao|regra)\s+(?P<name>.+)$"),
+        _named(), ("name",),
+        ask={"name": "Qual automação?"},
+    ),
+    Intent(
+        "scene_save", "salvar uma cena",
+        ("salve a cena {scene}", "guarde a cena {scene}", "crie a cena {scene}", "grave essa cena como {scene}"),
+        _p(rf"^{V('salv', 'guard', 'cri', 'grav')}\s+(?:a |uma |essa |esta )?cena(?: como| chamada)?\s+(?P<name>.+)$"),
+        _named(), ("name",),
+        ask={"name": "Qual o nome da cena?"},
+    ),
+    Intent(
+        "scene_activate", "ativar uma cena",
+        ("ative a cena {scene}", "aplique a cena {scene}", "use a cena {scene}", "coloque na cena {scene}"),
+        _p(rf"^(?:{V('ativ', 'aplic', 'lig', 'coloc')}|use|usar)\s+(?:a |na )?cena\s+(?P<name>.+)$"),
+        _named(), ("name",),
+        ask={"name": "Qual cena?"},
+    ),
+    Intent(
+        "scene_list", "listar as cenas",
+        ("quais cenas eu tenho", "liste as cenas", "mostre as cenas salvas"),
+        _p(r"^(?:quais|list\w*|mostr\w*|ver)\s+(?:as |minhas )?cenas(?: (?:que )?(?:eu )?tenho| salvas| da casa| existem)?$"),
+    ),
+    Intent(
+        "home_add", "criar um aparelho na casa deste PC",
+        ("adicione o aparelho {device}", "crie o aparelho {device}", "cadastre o dispositivo {device}",
+         "adicione o aparelho {device} com ligar {url} e desligar {url}",
+         "adicione o aparelho {device} por mqtt no tópico cmnd/sala/POWER",
+         "adicione o sensor de temperatura por mqtt com estado casa/sala/temperatura"),
+        _p(rf"^{V('adicion', 'cadastr', 'cri', 'registr')}\s+(?:o |a |um |uma )?(?:nov[oa] )?(?:aparelho|dispositivo)\s+"
+           r"(?P<name>.+?)(?:\s+com\s+ligar\s+(?P<on>\S+)\s+e\s+desligar\s+(?P<off>\S+))?"
+           r"(?:\s+(?:por|via|com|no)\s+mqtt(?:\s+(?:no |com )?(?:topico|comando)\s+(?P<topic>\S+))?"
+           r"(?:\s+(?:e )?(?:com )?estado(?: em| no topico)?\s+(?P<state>\S+))?)?$",
+           rf"^{V('adicion', 'cadastr', 'cri', 'registr')}\s+(?:o |a |um )?(?P<name>sensor .+?)\s+(?:por|via|com|no)\s+mqtt"
+           r"\s+(?:com |no )?(?:estado|topico)(?: em)?\s+(?P<state>\S+)$"),
+        _home_add, ("name",),
+        ask={"name": "Qual o nome do aparelho? Por exemplo: luz da sala."},
+    ),
+    Intent(
+        "hue_pair", "parear a ponte Philips Hue",
+        ("pareie a ponte hue", "conecte a ponte hue 192.168.0.20", "parear com a hue", "importe as luzes da hue"),
+        _p(rf"^(?:{V('pare', 'conect', 'integr', 'vincul')})\s+(?:com )?(?:a |o )?(?:ponte |bridge )?(?:philips )?hue"
+           r"(?:\s+(?:em |no ip |ip )?(?P<host>\d{1,3}(?:\.\d{1,3}){3}))?$",
+           rf"^{V('import', 'traz', 'puxe', 'pux')}\s+(?:as )?(?:luzes|lampadas) da (?:ponte )?hue$"),
+        _hue_pair,
+    ),
+    Intent(
+        "home_remove", "remover um aparelho da casa deste PC",
+        ("remova o aparelho {device}", "apague o dispositivo {device}", "exclua o aparelho {device}"),
+        _p(rf"^{V('remov', 'apag', 'exclu', 'delet')}\s+(?:o |a )?(?:aparelho|dispositivo)\s+(?P<name>.+)$"),
+        _named(), ("name",),
+        ask={"name": "Qual aparelho?"},
+    ),
+    Intent(
+        "home_history", "ver o histórico de um aparelho",
+        ("histórico da {device}", "mostre o histórico da {device}", "quando a {device} mudou de estado"),
+        _p(r"^(?:(?:mostr\w*|ver|list\w*) )?(?:o )?historico d[aoe]s?\s+(?!seguranca\b|conversas?\b|navegacao\b|buscas?\b)(?P<name>.+)$",
+           r"^quando (?:foi que )?(?P<name>.+?) (?:mudou(?: de estado)?|foi (?:ligad|desligad|acionad)\w*)$"),
+        _named(), ("name",),
+        ask={"name": "De qual aparelho ou sensor?"},
+    ),
     # ------------------------------------- subagentes (antes de qualquer verbo)
     Intent(
         "delegate", "dividir o pedido entre subagentes",
@@ -2062,6 +2222,7 @@ TOOLS = [
            r"^(?P<expression>(?:raiz (?:quadrada|cubica)|fatorial) d[eao]s? .+)$",
            r"^(?:qual|quanto) (?:e |eh )?(?:a |o )?(?P<expression>(?:raiz(?: quadrada| cubica)?|fatorial) d[eao]s? \d[\d.,]*)\s*\??$",
            r"^(?P<expression>[\d\s.,+\-*/x×÷^()%!²³]+)$",
+           r"^(?P<expression>(?:divid|multipli|som|subtrai)\w*\s+-?\d[\d.,]*\s+(?:por|com|e|mais|de)\s+-?\d[\d.,]*)$",
            rf"^(?:-?\d|(?:{'|'.join(_NUMBER_WORDS)})\b).*\b(?:vezes|mais|menos|dividido|multiplicado|elevado|"
            r"ao quadrado|ao cubo|por cento)\b"),
         _calc, ("expression",),
@@ -2837,6 +2998,8 @@ _STRICT = {
     "editor_open", "block_ip", "release_file", "dns_lookup", "tls_certificate", "http_headers", "download_file",
     "config_set", "pip_install", "install_app", "generate_image", "generate_video",
     "delegate", "ui_click", "ui_type", "window_focus",
+    "automation_create", "automation_set", "automation_remove", "scene_save", "scene_activate",
+    "home_add", "home_remove", "home_history", "hue_pair",
 }
 for _intent in TOOLS:
     _intent.strict = _intent.name in _STRICT
@@ -2919,6 +3082,8 @@ SLOTS: dict[str, list[str]] = {
     "h": ["30", "50", "40"],
     "content": ["lista de compras: arroz, feijão", "TODO: revisar o código", "olá, mundo"],
     "control": ["Salvar", "OK", "Enviar", "Cancelar", "Arquivo", "Próximo", "Pesquisar", "Nome"],
+    "device": ["luz da sala", "tomada do escritório", "luz do quarto", "ventilador da sala", "luz da cozinha"],
+    "scene": ["cinema", "boa noite", "jantar", "trabalho", "leitura"],
 }
 
 GROUPS: dict[str, list[dict[str, str]]] = {

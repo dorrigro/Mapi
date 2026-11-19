@@ -1,8 +1,9 @@
-"""Casa conectada: Home Assistant + descoberta de dispositivos na rede local.
+"""Casa conectada: núcleo próprio + Home Assistant + descoberta na rede local.
 
-TVs, lâmpadas, tomadas, fechaduras e alarmes são controlados pelo Home Assistant
-(que fala com Zigbee, Z-Wave, Wi-Fi, Matter, MQTT…). Sem Home Assistant, o
-Infinite ao menos descobre aparelhos que anunciam via SSDP/UPnP e pontes Hue.
+Uma entidade que existe no núcleo deste PC (`homecore.py`) é controlada por ele,
+sem servidor nenhum. As demais vão para o Home Assistant, se ele estiver
+configurado (ele fala com Zigbee, Z-Wave, Wi-Fi, Matter, MQTT…). O Infinite
+também descobre aparelhos que anunciam via SSDP/UPnP e pontes Hue.
 
 Fechaduras e alarmes têm ferramenta própria (nível 3: aprovação + código).
 """
@@ -53,10 +54,35 @@ def _call(cfg, method: str, path: str, payload: dict[str, Any] | None = None) ->
         raise ToolError(f"Home Assistant falhou: {exc}") from None
 
 
+def _local_core(ctx: ToolContext):
+    """O núcleo da casa deste PC (`homecore.py`), ou None se não der para abrir."""
+    try:
+        from .homecore import core_for
+
+        return core_for(ctx)
+    except Exception:  # noqa: BLE001 — sem núcleo local, segue só com o Home Assistant
+        return None
+
+
+def _ha_configured(cfg) -> bool:
+    url, token = _settings(cfg)
+    return bool(url and token)
+
+
 def home_list(args: dict[str, Any], ctx: ToolContext) -> str:
-    states = _call(ctx.config, "GET", "/api/states")
     domain = str(args.get("domain", "")).strip().lower()
     query = str(args.get("query", "")).strip().lower()
+    core = _local_core(ctx)
+    local: list[str] = []
+    if core is not None:
+        from .hometools import line_for
+
+        local = [line_for(core, state.entity_id) for state in core.listing(domain, query)]
+    if not _ha_configured(ctx.config):
+        if not local:
+            return "nenhuma entidade encontrada na casa deste PC. Crie uma com: adicione o aparelho luz da sala."
+        return _truncate(f"Casa deste PC, {len(local)} entidade(s):\n" + "\n".join(local))
+    states = _call(ctx.config, "GET", "/api/states")
     lines: list[str] = []
     for item in states:
         entity = str(item.get("entity_id", ""))
@@ -67,10 +93,20 @@ def home_list(args: dict[str, Any], ctx: ToolContext) -> str:
         if query and query not in entity.lower() and query not in name.lower():
             continue
         lines.append(f"- {entity} · {name} · {item.get('state')}")
-    if not lines:
+    if not lines and not local:
         return "nenhuma entidade encontrada"
-    header = f"{len(lines)} entidade(s):"
-    return _truncate(header + "\n" + "\n".join(sorted(lines)))
+    header = f"Home Assistant, {len(lines)} entidade(s):"
+    text = header + "\n" + "\n".join(sorted(lines))
+    if local:
+        text += f"\nCasa deste PC, {len(local)} entidade(s):\n" + "\n".join(local)
+    return _truncate(text)
+
+
+def _missing(entity: str) -> ToolError:
+    return ToolError(
+        f"não existe {entity} na casa deste PC e o Home Assistant não está configurado. "
+        "Crie o aparelho com: adicione o aparelho luz da sala."
+    )
 
 
 def _service_for(domain: str, action: str) -> tuple[str, dict[str, Any]]:
@@ -103,6 +139,13 @@ def home_set(args: dict[str, Any], ctx: ToolContext) -> str:
     if domain in {"lock", "alarm_control_panel"}:
         raise ToolError("fechadura/alarme usam a ferramenta home_secure (nível 3)")
     action = str(args.get("action", "")).strip().lower()
+    core = _local_core(ctx)
+    if core is not None and core.get(entity) is not None:
+        from .hometools import local_set
+
+        return local_set(core, entity, action, args)
+    if not _ha_configured(ctx.config):
+        raise _missing(entity)
     service, payload = _service_for(domain, action)
     payload["entity_id"] = entity
 
@@ -149,6 +192,13 @@ def home_secure(args: dict[str, Any], ctx: ToolContext) -> str:
         service = {"open": "open_cover", "close": "close_cover", "stop": "stop_cover"}[action]
     else:
         raise ToolError("home_secure serve para lock, alarm_control_panel ou cover de portão")
+    core = _local_core(ctx)
+    if core is not None and core.get(entity) is not None:
+        from .hometools import local_secure
+
+        return local_secure(core, entity, action)
+    if not _ha_configured(ctx.config):
+        raise _missing(entity)
     _call(ctx.config, "POST", f"/api/services/{domain}/{service}", {"entity_id": entity})
     return f"{entity}: {action} executado (aprovado com código)"
 

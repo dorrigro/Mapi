@@ -89,7 +89,17 @@ def snapshot(cfg: Any, agent: Any = None, now: datetime | None = None) -> dict[s
         "llm": llm,
         "intents": len(nlu.intents) if nlu is not None else None,
         "reminder": _next_reminder(agent),
+        "online": _online(cfg),
     }
+
+
+def _online(cfg: Any) -> bool | None:
+    try:
+        from . import offline
+
+        return offline.peek(cfg)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def status_line(snap: dict[str, Any]) -> str:
@@ -104,4 +114,6 @@ def status_line(snap: dict[str, Any]) -> str:
         parts.append("LLM própria" if snap["llm"] else "só NLU")
     if snap.get("intents"):
         parts.append(f"{snap['intents']} intenções")
+    if snap.get("online") is False:
+        parts.append("sem internet")
     return " · ".join(parts)

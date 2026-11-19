@@ -7,9 +7,11 @@ oferece (Invoke, Toggle, SelectionItem, ExpandCollapse) e preenche um campo pelo
 ValuePattern. Não move o mouse nem adivinha coordenadas.
 
 Limites assumidos: só alcança o que o aplicativo expõe à acessibilidade (jogo e
-tela desenhada à mão não expõem). Testado em janela WPF; aplicativo Win32 ou
-WinForms antigo aparece aqui só como "Pane" com nome, sem ação nem campo
-editável, e as ferramentas dizem isso em vez de clicar no escuro. Lê no máximo
+tela desenhada à mão não expõem). Testado em janela WPF e em janela WinForms.
+Controle Win32/WinForms antigo chega aqui só como "Pane"; pela classe da janela
+o Infinite reconhece botão e caixa de texto e fala com eles por mensagem
+(BM_CLICK, WM_SETTEXT). Caixa de texto antiga quase nunca tem nome: nela o
+`ui_type` funciona sem `name`, no campo que estiver em foco. Lê no máximo
 `MAX_NODES` controles por janela;
 `ui_click` e `ui_type` recusam quando o nome casa com mais de um controle em vez
 de escolher um no chute.
@@ -33,7 +35,11 @@ MAX_TEXT = 5000
 _COMMON = r"""
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
-Add-Type -Namespace Inf -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();'
+Add-Type -Namespace Inf -Name Win -MemberDefinition @'
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, string lParam);
+'@
 $AE = [System.Windows.Automation.AutomationElement]
 $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
 function Has($text, $part) { $text -and $text.IndexOf($part, [StringComparison]::OrdinalIgnoreCase) -ge 0 }
@@ -63,7 +69,19 @@ function Get-Nodes($root, $max) {
   }
   return ,$out
 }
-function Kind($node) { $node.Current.ControlType.ProgrammaticName -replace '^ControlType\.', '' }
+function Legacy($node) {
+  # Controle Win32/WinForms antigo: a acessibilidade só o mostra como "Pane", mas a classe da janela diz o que é.
+  if ($node.Current.NativeWindowHandle -eq 0) { return '' }
+  $class = $node.Current.ClassName
+  if ($class -match 'BUTTON') { return 'Button' }
+  if ($class -match 'EDIT') { return 'Edit' }
+  return ''
+}
+function Kind($node) {
+  $kind = $node.Current.ControlType.ProgrammaticName -replace '^ControlType\.', ''
+  if ($kind -eq 'Pane') { $legacy = Legacy $node; if ($legacy) { return $legacy } }
+  return $kind
+}
 function Find-ByName($root, $name, $kinds) {
   $exact = @(); $partial = @()
   foreach ($node in (Get-Nodes $root $env:INFINITE_MAX)) {
@@ -99,7 +117,8 @@ $found = @($named | Where-Object {
   $_.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$p) -or
   $_.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$p) -or
   $_.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$p) -or
-  $_.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$p)
+  $_.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$p) -or
+  ((Legacy $_) -eq 'Button')
 })
 if ($found.Count -eq 0) { throw "controle-sem-acao" }
 if ($found.Count -gt 1) {
@@ -114,6 +133,10 @@ if ($node.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Patter
 elseif ($node.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$p)) { $p.Toggle(); $how = 'toggle' }
 elseif ($node.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$p)) { $p.Select(); $how = 'select' }
 elseif ($node.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$p)) { $p.Expand(); $how = 'expand' }
+elseif ((Legacy $node) -eq 'Button') {
+  # BM_CLICK direto na janela do botão; Post para não travar se o clique abrir um diálogo.
+  [void][Inf.Win]::PostMessage([IntPtr]$node.Current.NativeWindowHandle, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero); $how = 'win32'
+}
 else { throw "controle-sem-acao" }
 [pscustomobject]@{ window = $root.Current.Name; how = $how; control = (Describe $node) } | ConvertTo-Json -Depth 4 -Compress
 """
@@ -133,9 +156,13 @@ if ($env:INFINITE_NAME) {
   $node = $AE::FocusedElement
 }
 $p = $null
-if (-not $node.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p)) { throw "controle-sem-valor" }
-if ($p.Current.IsReadOnly) { throw "controle-somente-leitura" }
-$p.SetValue($text)
+if ($node.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p)) {
+  if ($p.Current.IsReadOnly) { throw "controle-somente-leitura" }
+  $p.SetValue($text)
+} elseif ((Legacy $node) -eq 'Edit') {
+  # WM_SETTEXT direto na caixa de texto Win32.
+  [void][Inf.Win]::SendMessage([IntPtr]$node.Current.NativeWindowHandle, 0x000C, [IntPtr]::Zero, $text)
+} else { throw "controle-sem-valor" }
 [pscustomobject]@{ window = $root.Current.Name; control = (Describe $node) } | ConvertTo-Json -Depth 4 -Compress
 """
 

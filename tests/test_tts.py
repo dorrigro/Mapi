@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from mapi.tts import deepen, lowpass, shape, strip_speech
+from mapi.tts import VOICE_PROFILES, deepen, lowpass, shape, strip_speech, voice_settings, warmth
 
 
 class SpeechTextTests(unittest.TestCase):
@@ -53,3 +53,31 @@ class ShapeTests(unittest.TestCase):
         out, rate = shape(tone, 8000, semitones=-3, cutoff_hz=3000)
         self.assertEqual(rate, 8000)
         self.assertTrue(np.isfinite(out).all())
+
+
+class VoiceProfileTests(unittest.TestCase):
+    def test_profile_fills_settings_and_config_wins(self):
+        deep = voice_settings({"tts_voice": "profunda"})
+        self.assertEqual(deep["tts_pitch"], VOICE_PROFILES["profunda"]["tts_pitch"])
+        self.assertLess(deep["tts_pitch"], VOICE_PROFILES["padrao"]["tts_pitch"])
+        tuned = voice_settings({"tts_voice": "profunda", "tts_pitch": -2})
+        self.assertEqual(tuned["tts_pitch"], -2)
+
+    def test_unknown_profile_falls_back_to_default(self):
+        self.assertEqual(voice_settings({"tts_voice": "nada"})["tts_pitch"], VOICE_PROFILES["padrao"]["tts_pitch"])
+        self.assertEqual(voice_settings(None)["tts_warmth_db"], 0.0)
+
+    def test_warmth_raises_body_relative_to_highs(self):
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest("numpy ausente")
+        rate = 8000
+        t = np.arange(rate) / rate
+        mix = (np.sin(2 * np.pi * 150 * t) + np.sin(2 * np.pi * 2000 * t)).astype(np.float32)
+        out = warmth(mix, rate, 6.0)
+        spec = np.abs(np.fft.rfft(out))
+        freqs = np.fft.rfftfreq(len(out), 1 / rate)
+        low = spec[np.argmin(np.abs(freqs - 150))]
+        high = spec[np.argmin(np.abs(freqs - 2000))]
+        self.assertGreater(float(low / high), 1.8)

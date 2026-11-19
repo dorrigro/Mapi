@@ -14,6 +14,7 @@ from .core.runtime import runtime
 from .views.chat import ChatView
 from .views.devices import DevicesView
 from .views.home import HomeView
+from .views.house import HouseView
 from .views.memory import MemoryView
 from .views.search import SearchDialog, SearchView
 from .views.settings import SettingsView
@@ -135,6 +136,7 @@ class InfinitePanel(QMainWindow):
             "chat": ChatView(),
             "search": SearchView(),
             "devices": DevicesView(),
+            "house": HouseView(),
             "memory": MemoryView(),
             "settings": SettingsView(),
             "status": StatusView(),

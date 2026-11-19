@@ -11,9 +11,10 @@ from __future__ import annotations
 import random
 import re
 import time
+from pathlib import Path
 from typing import Any, Callable
 
-from . import directives
+from . import directives, learning, offline
 from .journal import NullJournal
 from .nlu import Understanding
 from .permissions import Denied
@@ -26,7 +27,7 @@ _SERIOUS = re.compile(
     re.IGNORECASE,
 )
 
-_VIA = {"padrao": "padrões", "classificador": "classificador", "llm": "LLM própria", "dialogo": "diálogo"}
+_VIA = {"aprendizado": "aprendizado no uso", "padrao": "padrões", "classificador": "classificador", "llm": "LLM própria", "dialogo": "diálogo"}
 
 _QUIPS: dict[str, list[str]] = {
     "calc": ["Sem precisar contar nos dedos.", "A calculadora aqui não cobra hora extra."],
@@ -70,6 +71,20 @@ class Agent:
         self.pending_code: dict[str, Any] | None = None
         self._asks = 0
         self.ctx = ToolContext(cfg, memory, remote=remote)
+        # As respostas guardadas para uso sem internet ficam ao lado do log de auditoria.
+        audit_path = getattr(audit, "path", None)
+        self.offline_dir = Path(audit_path).parent if audit_path else getattr(cfg, "data_dir", None)
+        # Aprendizado no uso (learning.py), no mesmo lugar.
+        self._learning = learning.settings(cfg)
+        self._candidate: tuple[str, str] | None = None
+        self._exec_status = ""
+        self.learner = (
+            learning.Learner.for_dir(self.offline_dir, self._learning["confirmations"])
+            if self._learning["enabled"] else None
+        )
+        if self.learner is not None and hasattr(brain, "nlu"):
+            for phrase, intent in self.learner.active():
+                brain.nlu.learn(phrase, intent)
         self.ctx.agent = self
         self.allow_web_search = True
         self.allow_past_chats = True
@@ -96,13 +111,21 @@ class Agent:
         self.memory.add_turn("user", user_text)
         self.journal.user(user_text)
 
-        understanding = self._understand(user_text)
+        self._exec_status = ""
+        taught = self._learning_turn(user_text)
+        if taught is not None:
+            understanding = Understanding(user_text, "chat.aprendizado", 1.0, "aprendizado", reply=taught)
+            answer = taught.strip()
+        else:
+            request = self._expand_alias(user_text)
+            understanding = self._understand(request)
+            if understanding.via == "llm":
+                self.journal.note("entendido pela LLM própria")
+            elif getattr(self.brain, "last_error", None):
+                self.journal.note(f"LLM própria indisponível: {self.brain.last_error}")
+            answer = self._respond(understanding, request).strip()
         self.on_event("model", _VIA.get(understanding.via, understanding.via))
-        if understanding.via == "llm":
-            self.journal.note("entendido pela LLM própria")
-        elif getattr(self.brain, "last_error", None):
-            self.journal.note(f"LLM própria indisponível: {self.brain.last_error}")
-        answer = self._respond(understanding, user_text).strip()
+        self._learn_from_use(user_text, understanding)
 
         self.memory.add_turn("assistant", answer)
         self.journal.assistant(answer)
@@ -119,6 +142,104 @@ class Agent:
         )
         self.on_event("final", answer)
         return answer
+
+    # ------------------------------------------------- aprendizado no uso
+    def _learning_on(self) -> bool:
+        return self.learner is not None and not getattr(self, "is_subagent", False)
+
+    def _expand_alias(self, text: str) -> str:
+        """Atalho ensinado ("quando eu disser X, faça Y"): X vale por Y."""
+        if not self._learning_on() or self.pending or self.pending_code:
+            return text
+        target = self.learner.alias(text)
+        if target:
+            self.journal.note(f"atalho aprendido: «{text}» → «{target}»")
+            return target
+        return text
+
+    def _learning_turn(self, text: str) -> str | None:
+        """Ensinar, listar, esquecer, corrigir ou contar um fato. `None` = pedido comum."""
+        if not self._learning_on() or self.pending or self.pending_code:
+            return None
+        nlu = self.brain.nlu
+        found = learning.command(text)
+        kind, data = found if found else ("", {})
+        if kind == "negative":
+            candidate, self._candidate = self._candidate, None
+            if candidate is None:
+                return None
+            phrase, intent = candidate
+            self.learner.reject(phrase, intent)
+            nlu.unlearn(phrase, intent)
+            return (
+                f"Entendido, errei. Não vou mais ligar «{phrase}» a {nlu.label(intent)}. "
+                "Diga de novo o que você queria, ou me ensine: quando eu disser «…», faça «…»."
+            )
+        if kind == "teach":
+            phrase, target = data["phrase"], data["target"]
+            if not phrase or not target:
+                return None
+            known = nlu.parse(target)
+            if known.intent is None:
+                return f"Ainda não sei fazer «{target}», então não aprendi o atalho. Tente com um pedido que eu já entenda."
+            if learning.key_of(phrase) == learning.key_of(target):
+                return "As duas frases são a mesma; não há o que aprender."
+            self.learner.add_alias(phrase, target)
+            self.audit.append({"event": "learned_alias", "chars": len(phrase)})
+            return f"Aprendi: quando você disser «{phrase}», eu faço «{target}» ({nlu.label(known.intent)}). Fica gravado neste PC."
+        if kind == "forget":
+            removed = self.learner.forget(data["phrase"])
+            nlu.unlearn(data["phrase"])
+            if not removed:
+                return f"Não tinha nada aprendido com «{data['phrase']}»."
+            return f"Esqueci o que aprendi com «{data['phrase']}» ({len(removed)} item(ns))."
+        if kind == "list":
+            return learning.summary(self.learner, nlu.label, self._learned_facts())
+        if self._learning["facts"]:
+            fact = learning.fact_in(text)
+            if fact and nlu.parse(text).via != "padrao":
+                return self._save_fact(fact)
+        return None
+
+    def _learned_facts(self) -> list[str]:
+        try:
+            rows = self.memory.db.execute(
+                "SELECT text FROM facts WHERE tags = ? ORDER BY id", (learning.FACT_TAG,)
+            ).fetchall()
+            return [row[0] for row in rows]
+        except Exception:  # noqa: BLE001 — memória de outro tipo: sem a lista de fatos
+            return []
+
+    def _save_fact(self, fact: str) -> str:
+        key = learning.key_of(fact)
+        try:
+            known = any(learning.key_of(text) == key for _, text in self.memory.all_facts())
+        except Exception:  # noqa: BLE001
+            known = False
+        if known:
+            return f"Isso eu já tinha anotado: «{fact}»."
+        self.memory.add_fact(fact, learning.FACT_TAG)
+        self.audit.append({"event": "learned_fact", "chars": len(fact)})
+        return f"Anotei na memória: «{fact}»."
+
+    def _learn_from_use(self, text: str, understanding: Understanding) -> None:
+        """Frase entendida com dúvida + ferramenta que rodou bem + nenhuma reclamação = um ponto."""
+        if not self._learning_on():
+            return
+        previous, self._candidate = self._candidate, None
+        if previous is not None and understanding.intent != "chat.cancelar":
+            phrase, intent = previous
+            if self.learner.reinforce(phrase, intent) >= self.learner.confirmations:
+                if self.brain.nlu.learn(phrase, intent):
+                    self.journal.note(f"aprendi com o uso: «{phrase}» → {self.brain.nlu.label(intent)}")
+        if (
+            understanding.via in {"classificador", "llm"}
+            and understanding.intent
+            and not understanding.is_chat
+            and self._exec_status == "ok"
+            and len(text) <= learning.MAX_PHRASE
+        ):
+            self._candidate = (text, understanding.intent)
 
     def _understand(self, text: str) -> Understanding:
         nlu = self.brain.nlu
@@ -186,7 +307,7 @@ class Agent:
         if directives.is_code_creation(name, args) and not args.get("purpose"):
             args = {**args, "purpose": directives.purpose_of(name, args, text)}
         status, result = self._execute(name, args)
-        answer = nlu.render(name, args, status, result)
+        answer = result if status == "offline" else nlu.render(name, args, status, result)
         if status == "ok" and name in _QUIPS and self._humor_for(text):
             answer = f"{answer}\n\n{random.choice(_QUIPS[name])}"
         return answer
@@ -201,6 +322,16 @@ class Agent:
     def _execute(self, name: str, args: dict[str, Any]) -> tuple[str, str]:
         self.on_event("tool", (name, args))
         started = time.monotonic()
+        # Sem internet, a ferramenta de rede nem chega a pedir autorização: o Infinite
+        # responde com o que está guardado neste PC, ou diz que não tem.
+        if offline.needs_network(name, args) and not offline.is_online(self.cfg):
+            message = offline.answer(
+                name, args, self.cfg, self.memory, self.brain.nlu.label(name), self.offline_dir
+            )
+            self.on_event("offline", name)
+            self.audit.append({"event": "tool_offline", "tool": name})
+            self.journal.tool(name, args, "sem internet", message, time.monotonic() - started)
+            return "offline", message
         try:
             self.broker.authorize(name, args)
         except Denied as exc:
@@ -213,13 +344,17 @@ class Agent:
         except ToolError as exc:
             self.audit.append({"event": "tool_error", "tool": name, "error": str(exc)})
             self.journal.tool(name, args, "erro", str(exc), time.monotonic() - started)
-            return "error", str(exc)
+            saved = offline.after_failure(name, args, self.cfg, str(exc), self.offline_dir)
+            return ("offline", saved) if saved else ("error", str(exc))
         except Exception as exc:  # noqa: BLE001 — falha de ferramenta nunca derruba o agente
             detail = f"{type(exc).__name__}: {exc}"
             self.audit.append({"event": "tool_crash", "tool": name, "error": detail})
             self.journal.tool(name, args, "falha", detail, time.monotonic() - started)
-            return "error", detail
+            saved = offline.after_failure(name, args, self.cfg, detail, self.offline_dir)
+            return ("offline", saved) if saved else ("error", detail)
 
+        self._exec_status = "ok"
+        offline.remember(self.cfg, name, args, result, self.offline_dir)
         self.audit.append({"event": "tool_ok", "tool": name, "result_chars": len(result)})
         self.journal.tool(name, args, "ok", result, time.monotonic() - started)
         return "ok", result

@@ -34,7 +34,7 @@ você: quanto é 17% de 4.320?
 5. [Celular e relógio](#celular-e-relógio)
 6. [Arquitetura](#arquitetura)
 7. [Cérebro](#cérebro)
-8. [Freio e aprovações](#freio-e-aprovações)
+8. [Sem internet](#sem-internet) · [Freio e aprovações](#freio-e-aprovações)
 9. [Busca](#busca)
 10. [Voz](#voz)
 11. [Arquivos, código e biblioteca](#arquivos-código-e-biblioteca)
@@ -130,6 +130,7 @@ Dependências sempre presentes: `httpx`, `sympy`, `pint`, `torch`, `Pillow`.
 | `--hud` | Faixa sempre visível com estado e campo de comando |
 | `--train` | Treina a LLM própria e os vetores da busca vetorial |
 | `--train-vectors` | Treina só os vetores (segundos) |
+| `--prepare-offline` | Baixa os modelos de voz para usar depois sem internet |
 | `--steps N` / `--size mini\|pequeno\|medio\|grande` | Treino |
 | `--host` / `--port` / `--no-tls` | Hub |
 | `--root PASTA` | Raiz do projeto |
@@ -265,6 +266,67 @@ textos (qualquer formato do `read_document`) e diálogos `*.jsonl`
 
 Whisper (fala→texto) e os pesos de difusão **não** são a LLM de chat.
 
+### Aprendizado no uso
+
+Além do treino (`--train`) e das atualizações de código, o Infinite aprende
+enquanto é usado (`src/mapi/learning.py`), sem esperar o próximo treino:
+
+| O que aprende | Como | Exemplo |
+|---|---|---|
+| Frases suas | Pedido entendido com dúvida (classificador ou LLM) + ferramenta que rodou bem + você seguiu sem reclamar = 1 ponto. Com 2 pontos a frase entra no classificador | “confere a máquina pra mim” passa a ser entendido de primeira, sem consultar a LLM |
+| Atalhos | Você ensina; só aceita se já souber fazer o lado direito | `quando eu disser bora trabalhar, faça abra o cursor` |
+| Fatos sobre você | Frase em que você conta algo estável vai para a memória, com aviso | “eu moro em Curitiba” → “Anotei na memória: …” |
+
+- **Corrigir:** “não era isso” logo depois de uma resposta desfaz o que foi
+  aprendido com aquela frase e bloqueia o par frase → ferramenta.
+- **Ver:** “o que você aprendeu?” lista atalhos, frases, fatos e correções.
+- **Apagar:** “esqueça o atalho bora trabalhar”.
+- **Levar para a LLM:** o próximo `infinite --train` inclui frases e atalhos
+  aprendidos no corpus (aparecem como “diálogos seus”).
+
+Fica em `data/aprendizado.db`; desliga em `[learning] enabled = false`.
+Limites assumidos: os pesos da LLM não mudam durante a conversa (só no
+`--train`); nada é aprendido de página web, arquivo ou e-mail, só do que você
+escreveu ou falou; uma frase entendida errado que você não corrigir duas vezes
+será aprendida errada, e “não era isso” ou “esqueça…” a remove.
+
+---
+
+## Sem internet
+
+O Infinite **não precisa de internet para funcionar** (`src/mapi/offline.py`).
+O cérebro, a memória, os arquivos, as contas, os lembretes, o controle do PC, a
+automação de interface, os subagentes e o hub da LAN são locais. A rede só
+entra nas ferramentas de consulta, e sem ela o Infinite não trava nem inventa:
+
+| Situação | O que acontece |
+|---|---|
+| Pergunta já feita com rede | Repete a resposta guardada, com a data, avisando que pode estar desatualizada |
+| Pergunta parecida com uma guardada | Mostra a guardada e diz qual era a pergunta |
+| Pergunta nova de conhecimento | Procura na memória, nas conversas e no que estudou; se não houver nada, diz isso |
+| Ação que só existe com rede (e-mail, download, instalar) | Avisa na hora, sem pedir autorização à toa |
+| Rede no ar, mas a busca falhou | Mostra a resposta guardada junto com o erro |
+
+Com rede, cada consulta que dá certo (`web_search`, `wiki`, `web_fetch`, `geo`,
+`maps_search`…) fica em `data/offline.db` (as 500 mais recentes).
+
+```toml
+[network]
+mode = "auto"       # auto mede sozinho | offline nunca usa a rede | online não mede
+cache = true
+cache_max = 500
+```
+
+Voz sem rede: o Whisper carrega o modelo já baixado sem conferir nada na
+internet; a fala usa o MMS se estiver no PC, senão a voz do Windows. Para
+deixar tudo pronto enquanto há rede: `infinite --prepare-offline`.
+`infinite --doctor` mostra o estado da internet e o que está pronto para o uso
+offline. O HUD mostra “sem internet” na linha de estado.
+
+O que continua exigindo rede: buscar algo novo na web, `--train-web`, e-mail,
+downloads, instalar pacotes e baixar pela primeira vez os modelos de voz e de
+geração de imagem.
+
 ---
 
 ## Freio e aprovações
@@ -391,12 +453,21 @@ wake_word = "infinite"
 wake_words = ["infinite", "infinit", "infiniti", "infinity", "infinito"]
 stt_model = "small"          # faster-whisper
 tts_backend = "auto"         # auto | mms | sapi
-tts_pitch = -3               # mais grosso
-tts_lowpass_hz = 5200        # mais suave
+tts_voice = "profunda"       # padrao | profunda
+# tts_pitch, tts_slower, tts_lowpass_hz, tts_warmth_db,
+# tts_speaking_rate, tts_noise_scale passam por cima do perfil
 ```
 
 Não clona ninguém. Caráter: oratória pt-BR, grave. Backend: MMS local
 (`facebook/mms-tts-por`) ou SAPI do Windows, depois DSP neste processo.
+
+| Perfil | Tom | Ritmo | Graves | Brilho |
+|---|---|---|---|---|
+| `padrao` | −3 semitons | normal | neutro | corte em 5,2 kHz |
+| `profunda` | −5 semitons | mais pausado | +5 dB (80–320 Hz) | corte em 4,3 kHz, síntese mais estável |
+
+A `profunda` é um estilo (grave, calmo, encorpado), não a voz de uma pessoa:
+nenhum perfil usa gravação de alguém.
 
 `infinite --voice` escuta o microfone, espera a wake word, transcreve, passa
 pelo mesmo agente, fala a resposta. Precisa do extra `voice`
@@ -496,8 +567,10 @@ configurados). Grupos:
 `http_headers`, `block_ip`, `security_status`, `security_events`,
 `privacy_policy`, `report_threat`
 
-**Casa** — `home_list`, `home_set`, `home_secure`, `home_discover` (+ `ha_state` /
-`ha_call` com token)
+**Casa** — `home_list`, `home_set`, `home_secure`, `home_discover`, `home_add`,
+`home_remove`, `home_history`, `hue_pair`, `scene_save`, `scene_activate`, `scene_list`,
+`automation_create`, `automation_list`, `automation_set`, `automation_remove`
+(+ `ha_state` / `ha_call` com token)
 
 **Integrações** — `detect_integrations`, `browser_open`, `editor_open`,
 `editor_recent`, `read_email`, `search_email`, `send_email`, `whatsapp_send`,
@@ -539,8 +612,10 @@ mover o mouse nem adivinhar coordenadas:
 | “traga a janela do chrome para frente” | `window_focus` | 1 |
 
 Nome que casa com mais de um controle é recusado com a lista das opções.
-Limite assumido: alcança apps que expõem acessibilidade nativa (testado em
-janela WPF); programa Win32/WinForms antigo aparece só como “Pane”, sem ação.
+Testado em janela WPF e em janela WinForms. Em programa Win32/WinForms antigo o
+Infinite reconhece botão e caixa de texto pela classe da janela e fala com eles
+por mensagem (BM_CLICK, WM_SETTEXT); a caixa de texto antiga quase nunca tem
+nome, então nela o `ui_type` vale para o campo em foco.
 
 `infinite --hud` abre uma faixa sem moldura, sempre visível, com relógio, CPU,
 RAM, estado do cérebro, próximo lembrete, última resposta e um campo de pedido
@@ -601,6 +676,79 @@ monta busca oficial e opções **legais** (Archive, Pluto, Plex, Tubi).
 
 ## Casa
 
+### Núcleo da casa deste PC (analog do núcleo do Home Assistant)
+
+`src/mapi/homecore.py` faz, neste PC e sem servidor, o papel que a documentação
+do Home Assistant descreve para o núcleo dele. A evidência (URLs e trechos)
+está na docstring do módulo.
+
+| No Home Assistant | No Infinite |
+|---|---|
+| Máquina de estados: “Holds the current state of every entity.” | `HomeCore.states`, gravado em `data/casa.db` |
+| Estado: `entity_id` = `<domain>.<object_id>`, `state`, `attributes`, `last_changed`, `last_updated`, `last_reported` | Mesmos campos e mesmas regras de quando cada carimbo anda |
+| Barramento: “Tells everyone what just happened.”; estado novo dispara `state_changed` | `EventBus`; as automações escutam `state_changed` |
+| Registro de ações: `light.turn_on` com alvo e dados | `HomeCore.call("light.turn_on", "light.sala", {...})` |
+| Automação: gatilho, condição, ação; cada uma é uma entidade com `last_triggered` | `automation.<nome>`, criada por frase |
+| “A trigger reacts at a specific moment, not while something is true.” | Gatilho de estado só na mudança; numérico só ao cruzar o limite |
+| Modo `single` (padrão) | Único modo; também corta cadeias de automações que se chamam |
+| Cena: guarda os estados, não as ações; `scene.create` com `snapshot_entities` | “salve a cena cinema” fotografa os estados atuais |
+| `unavailable` quando o aparelho não responde | Igual, para aparelho `http` que não respondeu |
+
+Fale em português:
+
+```
+adicione o aparelho luz da sala
+adicione o aparelho tomada do escritório com ligar http://192.168.0.50/on e desligar http://192.168.0.50/off
+acenda a luz da sala
+salve a cena cinema            ·  ative a cena cinema
+quando a luz da sala apagar, ligue a luz da cozinha
+quando a ram passar de 90, me avise memória alta
+todo dia às 22:00, desligue a luz da sala
+quais automações eu tenho      ·  histórico da luz da sala
+adicione o aparelho luz do quarto por mqtt no tópico cmnd/quarto/POWER
+adicione o sensor de temperatura por mqtt com estado casa/sala/temperatura
+pareie a ponte hue             ·  conecte a ponte hue 192.168.0.20
+```
+
+| Tipo | Fala com | Estado |
+|---|---|---|
+| `virtual` | ninguém | o que você mandou |
+| `http` | URL de ligar e desligar na rede local (Tasmota, Shelly) | presumido |
+| `mqtt` | broker da rede local (Mosquitto, Zigbee2MQTT, Tasmota) | **real**, quando há tópico de estado |
+| `hue` | ponte Philips Hue local (API v1, sem nuvem) | **real**, lido a cada volta do relógio |
+| sensores do PC | este computador (`sensor.pc_cpu`, `sensor.pc_ram`, `sensor.pc_bateria`) | real |
+
+**MQTT** (`src/mapi/homelink.py`, cliente próprio do MQTT 3.1.1, sem
+dependência nova): preencha o broker em `[home.mqtt]` no `mapi.toml`; a senha
+vai na variável de ambiente `MAPI_MQTT_PASSWORD`. Com o tópico de comando
+`cmnd/x/POWER` (Tasmota) ou `x/set` (Zigbee2MQTT), o de estado é deduzido
+(`stat/x/POWER`, `x`). Com tópico de estado, o Infinite manda o comando e
+espera até 2 s o aparelho confirmar; se ele não confirmar, avisa em vez de
+fingir. Quem mexer pelo interruptor também aparece. Aparelho só com tópico de
+estado é sensor: só lido.
+
+**Hue**: aperte o botão redondo da ponte e diga “pareie a ponte hue” em até 30
+s. O Infinite procura a ponte (ou use o IP), guarda o acesso em `data/hue.json`
+e importa as luzes (`light.sala` para a luz “Sala” da ponte). Luz sem energia
+aparece como `unavailable`.
+
+Freio: criar automação é nível 2, porque ela age sozinha depois. Automação e
+cena nunca mexem em fechadura ou alarme; isso continua em `home_secure`
+(nível 3, com código). As automações rodam enquanto o Infinite está aberto.
+
+No painel (`infinite --desktop`), a página **Casa** lista aparelhos, cenas e
+automações, com botões de ligar, desligar, ativar e apagar e um campo para
+criar automação. Os botões passam pelo mesmo freio da conversa.
+
+Diferenças assumidas: não há Zigbee, Z-Wave nem Matter diretos (Zigbee entra
+pelo Zigbee2MQTT), nem YAML, modelos (templates), áreas ou outros modos de
+automação. MQTT só com QoS 0 e sem TLS (rede local). O aparelho `http` tem
+estado presumido: o Infinite sabe o que mandou, não o que o aparelho fez. Para
+o resto, use o Home Assistant abaixo; as entidades dos dois aparecem juntas em
+`home_list`.
+
+### Home Assistant (opcional)
+
 ```toml
 [integrations.home_assistant]
 url = "http://homeassistant.local:8123"
@@ -612,7 +760,8 @@ token_env = "MAPI_HA_TOKEN"
 - `home_secure` — fechadura, alarme, portão (nível 3)
 - `home_discover` — SSDP/UPnP + Hue
 
-Sem HA, descobre o que se anuncia na LAN e não finge controlar o resto.
+Sem HA, controla o que existe no núcleo deste PC, descobre o que se anuncia na
+LAN e não finge controlar o resto.
 Alexa, Zigbee, Matter entram via Home Assistant.
 
 ---
@@ -629,6 +778,9 @@ O agente também altera a config com `config_set` (sem editar código).
 `personal_only` não desliga por ajuste de UI.
 
 Treino: `[brain.training]` — `size`, `steps`, `corpus_dir`, `include_journal`.
+Com `include_journal = true`, as conversas do diário também viram diálogos de
+treino reais (pedido → ferramenta que rodou bem, ou pedido → resposta), com a
+troca anterior como contexto.
 
 Geração: `[generation]` — modelos Hugging Face no primeiro uso, saída em
 `data/geracoes`.
@@ -725,6 +877,11 @@ src/mapi/permissions.py   política, broker, aprovadores
 src/mapi/tools.py         registro + busca web/arquivos/código
 src/mapi/search.py        hits, grounding, reescrita, Ctrl+K
 src/mapi/websearch.py     busca web: orçamento, domínios, citações, filtragem
+src/mapi/homecore.py      núcleo da casa: estados, barramento, ações, cenas, automações
+src/mapi/homelink.py      fontes de aparelho: cliente MQTT 3.1.1 e ponte Hue local
+src/mapi/hometools.py     ferramentas do núcleo da casa
+src/mapi/learning.py      aprendizado no uso: frases confirmadas, atalhos, fatos, correções
+src/mapi/offline.py       sem internet: detecção, respostas guardadas, modelos locais
 src/mapi/vectors.py       busca vetorial: TF-IDF + trigramas, vetores de palavras
 src/mapi/subagents.py     delegate: tarefas em agentes isolados, mesmo freio
 src/mapi/uia.py           automação de interface (UI Automation do Windows)
@@ -763,7 +920,15 @@ docs/diario/              diário privado
 - [x] Busca em camadas (conversas, web, arquivos, código, imagens, vídeos, elementos, estúdio, ao vivo)
 - [x] Fase 6 — HUD (`--hud`), automação de UI (UIAutomation; apps com acessibilidade nativa)
 - [x] Fase 7 — busca vetorial na memória (lexical + vetores de palavras próprios), subagentes (`delegate`)
-- [ ] Automação de apps Win32/WinForms antigos (cliente COM do UI Automation)
+- [x] Núcleo da casa próprio (`homecore.py`: estados, cenas e automações sem servidor)
+- [x] HUD mostra lembretes e avisos das automações da casa
+- [x] Voz MMS local baixada; perfil `profunda` (grave e encorpada, sem clone)
+- [x] Mais fontes de aparelho para o núcleo da casa (MQTT, ponte Hue local)
+- [x] Página Casa no painel desktop
+- [x] Aprender no uso (`learning.py`: frases confirmadas, atalhos ensinados, fatos, correções)
+- [x] Funcionar sem internet (`offline.py`: respostas guardadas, voz local, `--prepare-offline`)
+- [x] Automação de apps Win32/WinForms antigos (botão e caixa de texto por mensagem de janela)
+- [x] Conversas do diário viram diálogos de treino (`[brain.training] include_journal = true`)
 - [ ] LLM própria que converse em texto livre: precisa de corpus de diálogos seus e de um modelo maior
 
 ### Uso imediato

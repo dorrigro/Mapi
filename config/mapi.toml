@@ -53,6 +53,8 @@ samples_per_intent = 400          # diálogos gerados por intenção
 # *.jsonl com {"user": "...", "assistant": "..."} para a LLM aprender.
 corpus_dir = "data/corpus"
 include_journal = false       # true = o diário (docs/diario) também entra no corpus
+# Com true, cada conversa do diário vira exemplo de treino: pedido → ferramenta que
+# rodou bem, ou pedido → resposta em texto. Erros e recusas ficam de fora. Tudo fica neste PC.
 seed = 1337
 
 # -------------------------------------------------------------- VOZ ---------
@@ -68,8 +70,14 @@ language = "pt-BR"
 tts_backend = "auto"          # auto | mms | sapi
 tts_model = "facebook/mms-tts-por"
 tts_rate = 158                # SAPI: mais lento que o padrão ~200
-tts_pitch = -3                # semitons abaixo (mais grosso)
-tts_lowpass_hz = 5200         # corta o brilho (mais suave)
+tts_voice = "profunda"        # padrao | profunda (mais grave, pausada e encorpada; estilo, não clone)
+# Ajuste fino: escreva aqui para passar por cima do perfil.
+# tts_pitch = -5              # semitons abaixo (mais grosso)
+# tts_slower = 1.04           # alonga a fala (mais calma)
+# tts_lowpass_hz = 4300       # corta o brilho (mais suave)
+# tts_warmth_db = 5           # reforço dos graves (corpo, peito)
+# tts_speaking_rate = 0.88    # MMS: ritmo da síntese (menor = mais devagar)
+# tts_noise_scale = 0.45      # MMS: variação (menor = mais estável e calma)
 listen_seconds = 6            # duração máxima de uma fala
 silence_ms = 800              # silêncio que encerra a fala
 
@@ -90,6 +98,23 @@ filter_pages = 3              # quantas páginas ler para filtrar
 # country = "BR"
 # timezone = "America/Sao_Paulo"
 
+# ---------------------------------------------------------- REDE ------------
+# O Infinite não precisa de internet para funcionar (src/mapi/offline.py).
+# Sem rede, as ferramentas de busca respondem com o que foi guardado neste PC.
+[network]
+mode = "auto"                 # auto = mede sozinho | offline = nunca usa a rede | online = não mede
+cache = true                  # guarda as consultas feitas com rede em data/offline.db
+cache_max = 500               # quantas consultas guardar (as mais antigas saem)
+
+# ----------------------------------------------------- APRENDIZADO ----------
+# O Infinite aprende enquanto é usado (src/mapi/learning.py), além do --train.
+# Tudo fica em data/aprendizado.db; "o que você aprendeu?" lista, "não era isso"
+# desfaz, e o próximo `infinite --train` leva o que foi aprendido para a LLM.
+[learning]
+enabled = true
+facts = true                  # anota na memória o que você conta sobre si ("eu moro em…")
+confirmations = 2             # usos sem reclamação até a frase entrar no classificador
+
 # ------------------------------------------------------ APROVAÇÕES ----------
 # remote   = botões no celular via servidor local (sem chave nenhuma)
 # console  = pergunta no terminal
@@ -107,6 +132,21 @@ tls = true
 allow_public = false
 
 # -------------------------------------------------- INTEGRAÇÕES -------------
+
+# Núcleo da casa deste PC (src/mapi/homecore.py): estados, cenas e automações
+# sem servidor. Um aparelho que existe aqui é controlado aqui; o resto vai para
+# o Home Assistant abaixo, se estiver configurado.
+[home]
+enabled = true
+interval_seconds = 20         # de quanto em quanto tempo lê os sensores do PC e confere os horários
+
+# Broker MQTT da rede local (Mosquitto, Zigbee2MQTT, Tasmota). Vazio = sem MQTT.
+# A ponte Hue não vai aqui: diga "pareie a ponte hue" com o botão dela apertado.
+[home.mqtt]
+host = ""                     # ex.: 192.168.0.10
+port = 1883
+username = ""
+password_env = "MAPI_MQTT_PASSWORD"   # a senha fica numa variável de ambiente, não neste arquivo
 
 [integrations.home_assistant]
 url = ""                      # ex.: http://homeassistant.local:8123

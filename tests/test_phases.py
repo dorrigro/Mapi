@@ -365,7 +365,7 @@ class VoiceAndExecTests(unittest.TestCase):
         built = []
 
         class FakeModel:
-            def __init__(self, name, device, compute_type):
+            def __init__(self, name, device, compute_type, local_files_only=False):
                 self.device = device
                 built.append(device)
 
@@ -377,6 +377,8 @@ class VoiceAndExecTests(unittest.TestCase):
         path = _write_wav(b"\x01\x00" * 1600, 16_000)
         try:
             with mock.patch("mapi.voice._optional", return_value=SimpleNamespace(WhisperModel=FakeModel)), \
+                    mock.patch("mapi.voice._whisper_device", return_value="auto"), \
+                    mock.patch("mapi.offline.is_online", return_value=True), \
                     mock.patch("builtins.print"):
                 text = Listener(SimpleNamespace(voice={"language": "pt-BR"})).transcribe(path)
         finally:

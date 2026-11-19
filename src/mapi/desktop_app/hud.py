@@ -21,7 +21,9 @@ from .. import hud as hud_data
 
 WIDTH = 440
 MARGIN = 18
+ALERT_SECONDS = 60  # quanto tempo um lembrete ou aviso da casa fica visível
 _STYLE = """
+#alert { color: #f6c560; font-weight: 600; }
 #hud { background: rgba(5, 8, 12, 225); border: 1px solid rgba(79, 209, 197, 120); border-radius: 14px; }
 QLabel { color: #d8e6f2; background: transparent; }
 #name { color: #4fd1c5; font-weight: 700; letter-spacing: 3px; }
@@ -40,6 +42,7 @@ QPushButton:hover { color: #ffffff; }
 class _Bridge(QObject):
     answered = Signal(str)
     traced = Signal(str)
+    notified = Signal(str)
 
 
 class Hud(QWidget):
@@ -50,6 +53,7 @@ class Hud(QWidget):
         self.bridge = _Bridge()
         self.bridge.answered.connect(self._show_answer)
         self.bridge.traced.connect(self._show_trace)
+        self.bridge.notified.connect(self._show_alert)
         self._drag: QPoint | None = None
         self._busy = False
 
@@ -91,6 +95,15 @@ class Hud(QWidget):
         self.reminder = QLabel()
         self.reminder.setWordWrap(True)
         layout.addWidget(self.reminder)
+        self.alert = QLabel()
+        self.alert.setObjectName("alert")
+        self.alert.setWordWrap(True)
+        self.alert.setTextFormat(Qt.PlainText)
+        self.alert.setVisible(False)
+        layout.addWidget(self.alert)
+        self._alert_timer = QTimer(self)
+        self._alert_timer.setSingleShot(True)
+        self._alert_timer.timeout.connect(self._hide_alert)
         self.trace = QLabel()
         self.trace.setObjectName("trace")
         self.trace.setWordWrap(True)
@@ -136,6 +149,23 @@ class Hud(QWidget):
         reminder = snap.get("reminder")
         self.reminder.setText(f"⏰ {reminder}" if reminder else "")
         self.reminder.setVisible(bool(reminder))
+
+    def notify(self, item) -> None:
+        """Recebe lembretes e avisos da casa de outra thread e mostra na faixa."""
+        text = item.get("text") if isinstance(item, dict) else str(item)
+        if text:
+            self.bridge.notified.emit(str(text))
+
+    def _show_alert(self, text: str) -> None:
+        self.alert.setText(f"🔔 {text}")
+        self.alert.setVisible(True)
+        self.adjustSize()
+        self._alert_timer.start(ALERT_SECONDS * 1000)
+        QApplication.beep()
+
+    def _hide_alert(self) -> None:
+        self.alert.setVisible(False)
+        self.adjustSize()
 
     def collapse(self) -> None:
         self.trace.setVisible(False)
@@ -196,7 +226,8 @@ class Hud(QWidget):
         self.move(area.right() - self.width() - MARGIN, area.top() + MARGIN)
 
 
-def run_hud(cfg, agent) -> int:
+def run_hud(cfg, agent, on_ready=None) -> int:
+    """`on_ready(notify)` liga lembretes e casa depois que a janela existe."""
     from .core.approver import DesktopApprover
     from .main import setup_env
 
@@ -208,6 +239,8 @@ def run_hud(cfg, agent) -> int:
     window = Hud(cfg, agent)
     window.place()
     window.show()
+    if on_ready is not None:
+        on_ready(window.notify)
     shot = os.environ.get("INFINITE_SHOT")
     if shot:
         # Captura para conferência: manda um pedido de verdade e fotografa a resposta.

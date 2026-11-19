@@ -45,6 +45,7 @@ class Stats:
     knowledge_docs: int = 0
     knowledge_chars: int = 0
     custom_dialogues: int = 0
+    journal_dialogues: int = 0
     sources: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -53,6 +54,7 @@ class Stats:
             "knowledge_docs": self.knowledge_docs,
             "knowledge_chars": self.knowledge_chars,
             "custom_dialogues": self.custom_dialogues,
+            "journal_dialogues": self.journal_dialogues,
             "sources": self.sources[:50],
         }
 
@@ -152,7 +154,7 @@ _FOLDERS = ["Documentos", "Downloads", "projetos", "fotos", "trabalho", "backup"
 _EXTENSIONS = [".pdf", ".docx", ".xlsx", ".txt", ".py", ".jpg", ".png", ".zip", ".csv", ".md", ".exe", ".json"]
 _TLDS = [".com", ".com.br", ".org", ".net", ".io", ".dev", ".gov.br"]
 _TEXT_SLOTS = {"query", "topic", "place", "title", "prompt", "fact", "wtext", "body", "subject", "content",
-               "name", "reason", "threat", "htext", "control"}
+               "name", "reason", "threat", "htext", "control", "scene"}
 
 
 def word_pool(texts: list[str]) -> list[str]:
@@ -420,12 +422,134 @@ def _custom_dialogues(corpus_dir: Path, stats: Stats) -> list[Doc]:
     return docs
 
 
+def _usage_dialogues(cfg, nlu, stats: Stats) -> list[Doc]:
+    """O que o Infinite aprendeu no uso (`learning.py`) entra no treino da LLM.
+
+    Frases confirmadas e atalhos ensinados viram diálogos frase → chamada, para a
+    LLM própria também passar a entendê-los.
+    """
+    from ..intents import Reject, expand_shorthand, prepare
+    from ..learning import DB_NAME, Learner, settings
+
+    data_dir = getattr(cfg, "data_dir", None)
+    if data_dir is None or not (Path(data_dir) / DB_NAME).is_file():
+        return []
+    learner = Learner.for_dir(Path(data_dir), settings(cfg)["confirmations"])
+    if learner is None:
+        return []
+    calls: list[tuple[str, str, dict[str, Any]]] = []
+    for phrase, name in learner.active():
+        intent = nlu.by_name.get(name)
+        if intent is None:
+            continue
+        found = nlu.parse(phrase)
+        if found.intent == name:
+            args = found.args
+        else:
+            original, folded = prepare(expand_shorthand(phrase))
+            try:
+                args = dict(intent.build({}, original, folded, nlu.root))
+            except Reject:
+                args = {}
+        calls.append((phrase, name, args))
+    for phrase, target in learner.aliases():
+        found = nlu.parse(target)
+        if found.intent and not found.is_chat:
+            calls.append((phrase, found.intent, found.args))
+    docs = []
+    for phrase, name, args in calls:
+        docs.append(Doc([("<|bos|>", False), *turn_pieces(phrase, "<|call|>", call_json(name, args)), ("<|eos|>", False)]))
+        stats.custom_dialogues += 1
+    if docs:
+        stats.sources.append("aprendido no uso")
+    return docs
+
+
+_JOURNAL_HEAD = re.compile(r"^## \d{2}:\d{2}:\d{2} — (?P<who>.+?)\s*$", re.M)
+_JOURNAL_TOOL = re.compile(r"^ferramenta · `(?P<name>[\w.]+)`")
+_JOURNAL_ARGS = re.compile(r"argumentos:\s*```json\s*(?P<json>\{.*?\})\s*```", re.S)
+_BAD_ANSWER = ("erro", "⛔", "não entendi", "nao entendi", "bloqueado")
+
+
+def journal_turns(text: str) -> list[tuple[str, str, Any]]:
+    """Pares reais do diário: (fala sua, "call" ou "assistant", chamada ou resposta).
+
+    Pedido que rodou uma ferramenta com sucesso vira frase → chamada (o que a LLM
+    própria deveria ter escolhido); pedido respondido sem ferramenta vira frase →
+    resposta. Erros, recusas e respostas vazias ficam de fora.
+    """
+    heads = list(_JOURNAL_HEAD.finditer(text))
+    sections = []
+    for index, head in enumerate(heads):
+        end = heads[index + 1].start() if index + 1 < len(heads) else len(text)
+        sections.append((head.group("who"), text[head.end():end].strip()))
+    pairs: list[tuple[str, str, Any]] = []
+    user: str | None = None
+    calls: list[tuple[str, dict[str, Any]]] = []
+    failed = False
+    for who, body in sections:
+        if who == "você":
+            user, calls, failed = body.strip(), [], False
+            continue
+        if user is None:
+            continue
+        tool = _JOURNAL_TOOL.match(who)
+        if tool:
+            if "**status:** ok" not in body:
+                failed = True
+                continue
+            found = _JOURNAL_ARGS.search(body)
+            try:
+                args = json.loads(found.group("json")) if found else {}
+            except json.JSONDecodeError:
+                failed = True
+                continue
+            calls.append((tool.group("name"), args))
+            continue
+        if who == "infinite":
+            answer = body.strip()
+            if failed or not answer or not user or answer.lower().startswith(_BAD_ANSWER):
+                pass
+            elif len(calls) == 1:
+                pairs.append((user, "call", calls[0]))
+            elif not calls and len(answer) <= _MAX_DOC_CHARS:
+                pairs.append((user, "assistant", answer))
+            user = None
+    return pairs
+
+
+def _journal_dialogues(cfg, stats: Stats) -> list[Doc]:
+    """Conversas reais do diário (só com `[train] include_journal = true`)."""
+    journal_dir = Path(getattr(cfg, "journal_dir", "") or "")
+    if not journal_dir.is_dir():
+        return []
+    docs: list[Doc] = []
+    def pieces_for(user: str, kind: str, value: Any, train: bool) -> list[Piece]:
+        if kind == "call":
+            return turn_pieces(user, "<|call|>", call_json(*value), train)
+        return turn_pieces(user, "<|assistant|>", value, train)
+
+    for path in sorted(journal_dir.glob("*.md")):
+        previous: list[Piece] = []
+        for user, kind, value in journal_turns(path.read_text(encoding="utf-8", errors="replace")):
+            # A troca anterior vai junto, sem treino: "daqui a 2 horas" só faz sentido com ela.
+            docs.append(Doc([("<|bos|>", False), *previous, *pieces_for(user, kind, value, True), ("<|eos|>", False)]))
+            previous = pieces_for(user, kind, value, False)
+    stats.journal_dialogues = len(docs)
+    if docs:
+        stats.sources.append("diálogos do diário")
+    return docs
+
+
 def build(cfg, nlu, rng: random.Random, per_intent: int, corpus_dir: Path, include_journal: bool) -> tuple[list[Doc], Stats]:
     stats = Stats()
     texts = _knowledge_texts(cfg, include_journal, corpus_dir, stats)
     docs = dialogues(nlu, per_intent, rng, texts)
     stats.dialogues = len(docs)
     docs += _custom_dialogues(corpus_dir, stats) * 5
+    docs += _usage_dialogues(cfg, nlu, stats) * 5
+    if include_journal:
+        docs += _journal_dialogues(cfg, stats) * 5
     for text in texts:
         for chunk in _chunks(text):
             docs.append(Doc([("<|bos|>", False), (chunk, True), ("<|eos|>", False)], kind="conhecimento"))

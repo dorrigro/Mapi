@@ -15,6 +15,22 @@ from .agent import Agent
 _GPU_LIBRARY = re.compile(r"cublas|cudnn|cuda|library .* (?:not found|cannot be loaded)", re.IGNORECASE)
 
 
+def _whisper_device() -> str:
+    """"auto" se a DLL de CUDA que o CTranslate2 usa carrega neste Windows; senão, CPU de saída.
+
+    Evita carregar o modelo na GPU, falhar na primeira frase e carregar de novo na CPU.
+    """
+    if os.name != "nt":
+        return "auto"
+    try:
+        import ctypes
+
+        ctypes.WinDLL("cublas64_12.dll")
+        return "auto"
+    except OSError:
+        return "cpu"
+
+
 def _optional(module: str):
     try:
         return __import__(module)
@@ -61,7 +77,7 @@ class Listener:
     def __init__(self, cfg):
         self.cfg = cfg
         self.model = None
-        self.device = "auto"
+        self.device = _whisper_device()
 
     def _ensure_model(self):
         if self.model is not None:
@@ -69,8 +85,18 @@ class Listener:
         faster_whisper = _optional("faster_whisper")
         if faster_whisper is None:
             raise RuntimeError("faster-whisper não instalado (pip install faster-whisper)")
+        from . import offline
+
+        size = self.cfg.voice.get("stt_model", "small")
+        online = offline.is_online(self.cfg)
+        if not online and not offline.model_cached(offline.whisper_repo(size)):
+            raise RuntimeError(
+                f"sem internet e o modelo de voz '{size}' ainda não está neste PC; "
+                "com rede, rode uma vez: infinite --prepare-offline"
+            )
+        # Sem rede, o Whisper carrega só o que já foi baixado, sem tentar conferir na internet.
         self.model = faster_whisper.WhisperModel(
-            self.cfg.voice.get("stt_model", "small"), device=self.device, compute_type="int8"
+            size, device=self.device, compute_type="int8", local_files_only=not online
         )
 
     def _run(self, samples) -> str:

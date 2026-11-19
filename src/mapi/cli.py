@@ -98,7 +98,31 @@ def start_reminders(cfg: Config, agent: Agent, notify) -> Scheduler:
     scheduler = Scheduler(ReminderStore(cfg.data_dir / "scheduler.db"), on_due=on_due)
     agent.ctx.scheduler = scheduler
     scheduler.start()
+    start_home(cfg, agent, notify)
     return scheduler
+
+
+def start_home(cfg: Config, agent: Agent, notify):
+    """Núcleo da casa (homecore.py): sensores do PC e automações enquanto o Infinite estiver aberto."""
+    from .homecore import HomeCore, HomeEngine
+
+    settings = cfg.raw.get("home", {}) if isinstance(cfg.raw, dict) else {}
+    if settings.get("enabled", True) is False:
+        return None
+    core = HomeCore.for_dir(agent.offline_dir or cfg.data_dir)
+    agent.ctx.home = core
+
+    def on_notify(message: str) -> None:
+        agent.audit.append({"event": "home_notify", "chars": len(message)})
+        agent.journal.note(f"aviso da casa: {message}")
+        notify({"id": None, "text": f"Casa: {message}", "due": None})
+
+    core.on_notify = on_notify
+    _attach_links(core, settings)
+    engine = HomeEngine(core, float(settings.get("interval_seconds", 20)))
+    engine.start()
+    agent.home_engine = engine  # type: ignore[attr-defined]
+    return engine
 
 
 def _start_hub(cfg: Config):
@@ -139,6 +163,27 @@ def _run_desktop(cfg: Config, server, hub, host: str, port: int, use_tls: bool) 
     return run_panel(server, hub)
 
 
+def _attach_links(core, settings: dict) -> None:
+    """Liga o broker MQTT de [home.mqtt] e a ponte Hue já pareada (data/hue.json)."""
+    import os
+
+    from .homelink import HueBridge, MqttLink, load_hue_account
+    from .hometools import HUE_ACCOUNT
+
+    mqtt = settings.get("mqtt") or {}
+    host = str(mqtt.get("host") or "").strip()
+    if host and core.mqtt is None:
+        link = MqttLink(
+            host, int(mqtt.get("port", 1883)), str(mqtt.get("username") or ""),
+            os.environ.get(str(mqtt.get("password_env") or "MAPI_MQTT_PASSWORD"), ""),
+        )
+        core.attach_mqtt(link)
+        link.start()
+    account = load_hue_account(core.path.parent / HUE_ACCOUNT)
+    if account["host"] and account["username"] and core.hue is None:
+        core.attach_hue(HueBridge(account["host"], account["username"]))
+
+
 def _run_hud(cfg: Config) -> int:
     try:
         from .desktop_app.hud import run_hud
@@ -146,8 +191,7 @@ def _run_hud(cfg: Config) -> int:
         print('o HUD requer PySide6: pip install -e ".[desktop]"')
         return 1
     agent = build_agent(cfg, verbose=False)
-    start_reminders(cfg, agent, lambda item: None)
-    return run_hud(cfg, agent)
+    return run_hud(cfg, agent, on_ready=lambda notify: start_reminders(cfg, agent, notify))
 
 
 def doctor(cfg: Config) -> int:
@@ -198,6 +242,47 @@ def doctor(cfg: Config) -> int:
         print(f"  diário: {cfg.journal_dir} (um arquivo por dia)")
     else:
         print("  diário: desligado")
+
+    from . import offline
+
+    chosen = offline.mode(cfg)
+    state = "online" if offline.is_online(cfg, force=True) else "offline"
+    print(f"  internet: {state}" + ("" if chosen == "auto" else f" (forçado: {chosen})"))
+    print("  sem internet, o Infinite usa:")
+    for item, ready, detail in offline.readiness(cfg):
+        print(f"    {'ok ' if ready else '—  '} {item}: {detail}")
+
+    from .homecore import HomeCore
+
+    home = HomeCore.for_dir(cfg.data_dir)
+    from .homecore import DEVICE_KINDS
+    from .homelink import load_hue_account
+    from .hometools import HUE_ACCOUNT
+
+    devices = sum(1 for kind in home.kinds.values() if kind in DEVICE_KINDS)
+    print(
+        f"  casa deste PC: {devices} aparelho(s), {len(home.automations)} automação(ões), "
+        f"{len(home.scenes())} cena(s), 3 sensores do PC"
+    )
+    mqtt = (cfg.raw.get("home", {}) if isinstance(cfg.raw, dict) else {}).get("mqtt") or {}
+    hue = load_hue_account(cfg.data_dir / HUE_ACCOUNT)
+    print(
+        "    MQTT: " + (f"broker {mqtt['host']}:{mqtt.get('port', 1883)}" if mqtt.get("host") else "não configurado")
+        + " · Hue: " + (f"ponte {hue['host']} pareada" if hue["username"] else "não pareada")
+    )
+
+    from . import learning
+
+    learn = learning.settings(cfg)
+    learner = learning.Learner.for_dir(cfg.data_dir, learn["confirmations"]) if learn["enabled"] else None
+    if learner is None:
+        print("  aprendizado no uso: desligado em [learning]")
+    else:
+        counts = learner.counts()
+        print(
+            f"  aprendizado no uso: {counts['frases']} frase(s) aprendida(s), {counts['em_observacao']} em observação, "
+            f"{counts['atalhos']} atalho(s), {counts['corrigidas']} correção(ões)"
+        )
 
     status = voice_status()
     for name, present in status.items():
@@ -349,6 +434,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-tls", action="store_true", help="HTTP simples (celular bloqueará câmera/mic)")
     parser.add_argument("--doctor", action="store_true", help="diagnóstico de ambiente")
     parser.add_argument("--train", action="store_true", help="treina a LLM própria do Infinite neste PC")
+    parser.add_argument("--prepare-offline", action="store_true",
+                        help="baixa agora os modelos de voz para funcionar sem internet depois")
     parser.add_argument("--train-vectors", action="store_true", help="treina só os vetores da busca vetorial")
     parser.add_argument("--hud", action="store_true", help="HUD: faixa sempre visível com estado e campo de comando")
     parser.add_argument("--train-web", action="store_true", help="estuda na internet (sem Wikipedia) e grava no corpus")
@@ -364,8 +451,22 @@ def main(argv: list[str] | None = None) -> int:
         print(f"erro: {exc}")
         return 2
 
+    from . import offline
+
+    # Antes de qualquer biblioteca de modelo ser importada: sem rede, elas usam só o que está no PC.
+    online = offline.apply_environment(cfg)
+
     if args.doctor:
         return doctor(cfg)
+
+    if args.prepare_offline:
+        print("Baixando os modelos de voz para o Infinite funcionar sem internet…")
+        for line in offline.prepare(cfg):
+            print(f"  {line}")
+        return 0
+
+    if not online and not (args.train or args.train_vectors or args.speak is not None):
+        print("Sem internet: sigo com o que está neste PC (as buscas na web respondem com o que foi guardado).")
 
     if args.speak is not None:
         from .tts import speak
@@ -379,6 +480,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.train_web:
         from .selftrain import SelfTrainer
 
+        if not online:
+            print("Sem internet: o --train-web precisa de rede. Para treinar com o que já está aqui: infinite --train")
+            return 1
         cycles = int(args.cycles or 1000)
         print(f"Treino intensivo na internet: {cycles} ciclos. Sem Wikipedia. Ctrl+C guarda o que já leu.")
         trainer = SelfTrainer(cfg.root)

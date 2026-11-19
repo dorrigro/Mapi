@@ -9,6 +9,7 @@ PAGES = [
     ("chat", "Conversar", "Fale com o agente"),
     ("search", "Buscar", "Conversas, estúdio e memória"),
     ("devices", "Aparelhos", "Celular e relógio"),
+    ("house", "Casa", "Cenas e automações"),
     ("memory", "Memória", "Fatos e diário"),
     ("settings", "Ajustes", "Voz, busca, hub"),
     ("status", "Diagnóstico", "O que está no ar"),

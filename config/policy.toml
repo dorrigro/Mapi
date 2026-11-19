@@ -334,6 +334,45 @@ level = 0
 [tools.home_set]
 level = 2
 
+# Núcleo da casa deste PC (src/mapi/homecore.py).
+[tools.home_history]
+level = 0
+
+[tools.scene_list]
+level = 0
+
+[tools.automation_list]
+level = 0
+
+# Criar um aparelho ou guardar uma cena só grava dados neste PC.
+[tools.home_add]
+level = 1
+
+# Parear a ponte Hue só fala com a rede local e grava data/hue.json.
+[tools.hue_pair]
+level = 1
+
+[tools.scene_save]
+level = 1
+
+# Desligar uma automação a impede de agir; ligar de volta devolve o que você já autorizou.
+[tools.automation_set]
+level = 1
+
+[tools.scene_activate]
+level = 2
+
+[tools.home_remove]
+level = 2
+
+# Uma automação age sozinha depois: criar pede autorização, e nenhuma delas
+# mexe em fechadura ou alarme (isso continua em home_secure, nível 3).
+[tools.automation_create]
+level = 2
+
+[tools.automation_remove]
+level = 2
+
 # Fechadura/alarme/portão: aprovação + código digitado.
 [tools.home_secure]
 level = 3

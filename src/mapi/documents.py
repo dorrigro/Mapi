@@ -853,7 +853,10 @@ def _audio_video_info(path: Path, transcribe: bool, max_chars: int) -> str:
         try:
             from faster_whisper import WhisperModel
 
-            model = WhisperModel("small", device="auto", compute_type="int8")
+            from . import offline
+
+            cached = offline.model_cached(offline.whisper_repo("small"))
+            model = WhisperModel("small", device="auto", compute_type="int8", local_files_only=cached)
             segments, info = model.transcribe(str(path), language="pt", vad_filter=True)
             text = " ".join(segment.text.strip() for segment in segments).strip()
             if text:

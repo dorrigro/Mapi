@@ -21,7 +21,7 @@ class DesktopRuntimeTest(unittest.TestCase):
 
     def test_sidebar_covers_the_real_app(self):
         keys = [key for key, _title, _hint in PAGES]
-        self.assertEqual(keys, ["home", "chat", "search", "devices", "memory", "settings", "status"])
+        self.assertEqual(keys, ["home", "chat", "search", "devices", "house", "memory", "settings", "status"])
 
 
 class DesktopUiTest(unittest.TestCase):

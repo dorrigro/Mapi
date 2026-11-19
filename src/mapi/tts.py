@@ -3,6 +3,10 @@
 O caráter (pt-BR, oratória grave, sem gritar) veio de um short de referência.
 Não clona a pessoa do vídeo: a síntese é deste PC (MMS local ou SAPI) e depois
 o áudio é abaixado e suavizado aqui.
+
+Perfis (`tts_voice`): "padrao" e "profunda". A "profunda" é um estilo, não a
+voz de alguém: mais grave, mais pausada, com mais corpo nos graves e menos
+brilho. Nenhum perfil é treinado com gravação de pessoa real.
 """
 
 from __future__ import annotations
@@ -17,6 +21,28 @@ DEFAULT_MODEL = "facebook/mms-tts-por"
 DEFAULT_PITCH = -3
 DEFAULT_RATE = 158
 DEFAULT_LOWPASS = 5200
+
+# Valores de cada perfil; uma chave escrita no [voice] do mapi.toml vence o perfil.
+VOICE_PROFILES: dict[str, dict[str, float]] = {
+    "padrao": {
+        "tts_pitch": DEFAULT_PITCH, "tts_slower": 1.06, "tts_lowpass_hz": DEFAULT_LOWPASS,
+        "tts_warmth_db": 0.0, "tts_speaking_rate": 1.0, "tts_noise_scale": 0.667,
+    },
+    "profunda": {
+        # grave e ressonante, calma, sem pressa nem chiado
+        "tts_pitch": -5, "tts_slower": 1.04, "tts_lowpass_hz": 4300,
+        "tts_warmth_db": 5.0, "tts_speaking_rate": 0.88, "tts_noise_scale": 0.45,
+    },
+}
+
+
+def voice_settings(cfg: dict[str, Any] | None) -> dict[str, Any]:
+    """Junta o perfil escolhido com o que estiver escrito no [voice]."""
+    cfg = dict(cfg or {})
+    name = str(cfg.get("tts_voice") or "padrao").lower().replace("ã", "a")
+    merged: dict[str, Any] = dict(VOICE_PROFILES.get(name, VOICE_PROFILES["padrao"]))
+    merged.update(cfg)
+    return merged
 
 
 def _optional(module: str):
@@ -68,9 +94,38 @@ def lowpass(samples, sample_rate: int, cutoff_hz: float):
     return (shaped / peak) * 0.72
 
 
-def shape(samples, sample_rate: int, semitones: float = DEFAULT_PITCH, cutoff_hz: float = DEFAULT_LOWPASS):
-    deep, rate = deepen(samples, sample_rate, semitones)
-    return lowpass(deep, rate, cutoff_hz), rate
+def warmth(samples, sample_rate: int, gain_db: float, corner_hz: float = 320.0):
+    """Reforça os graves (80–320 Hz) para a voz ter corpo, sem embolar o sub-grave."""
+    np = _optional("numpy")
+    if np is None or samples is None or len(samples) < 64 or gain_db <= 0:
+        return samples
+    wave = np.asarray(samples, dtype=np.float32).reshape(-1)
+    spectrum = np.fft.rfft(wave)
+    freqs = np.fft.rfftfreq(len(wave), d=1.0 / float(sample_rate))
+    boost = 10.0 ** (float(gain_db) / 20.0)
+    gain = np.ones_like(freqs, dtype=np.float32)
+    body = (freqs >= 80.0) & (freqs <= corner_hz)
+    gain[body] = boost
+    fade = (freqs > corner_hz) & (freqs < corner_hz * 2.0)
+    gain[fade] = boost - (boost - 1.0) * (freqs[fade] - corner_hz) / corner_hz
+    rumble = freqs < 60.0  # corta o ronco que o abaixamento de tom traz
+    gain[rumble] = 0.3
+    shaped = np.fft.irfft(spectrum * gain, n=len(wave)).astype(np.float32)
+    peak = float(np.max(np.abs(shaped))) or 1.0
+    return (shaped / peak) * 0.72
+
+
+def shape(
+    samples,
+    sample_rate: int,
+    semitones: float = DEFAULT_PITCH,
+    cutoff_hz: float = DEFAULT_LOWPASS,
+    slower: float = 1.06,
+    warmth_db: float = 0.0,
+):
+    deep, rate = deepen(samples, sample_rate, semitones, slower)
+    warm = warmth(deep, rate, warmth_db)
+    return lowpass(warm, rate, cutoff_hz), rate
 
 
 def _read_wav(path: Path):
@@ -135,8 +190,14 @@ def _mms(text: str, cfg: dict[str, Any]):
     if torch is None:
         return None, 0
     model_id = str(cfg.get("tts_model") or DEFAULT_MODEL)
-    tokenizer = AutoTokenizer.from_pretrained(model_id)
-    model = VitsModel.from_pretrained(model_id)
+    # O modelo já está neste PC (`_mms_cached`): carrega sem conferir nada na internet.
+    local = _mms_cached(model_id)
+    tokenizer = AutoTokenizer.from_pretrained(model_id, local_files_only=local)
+    model = VitsModel.from_pretrained(model_id, local_files_only=local)
+    # Ritmo e variação vêm do perfil de voz (mais devagar e estável na "profunda").
+    model.speaking_rate = float(cfg.get("tts_speaking_rate", 1.0))
+    model.noise_scale = float(cfg.get("tts_noise_scale", 0.667))
+    torch.manual_seed(7)  # a mesma frase sai sempre igual
     inputs = tokenizer(text, return_tensors="pt")
     with torch.no_grad():
         wav = model(**inputs).waveform
@@ -171,7 +232,7 @@ def _sapi(text: str, cfg: dict[str, Any], path: Path) -> bool:
 
 
 def synthesize(text: str, cfg: dict[str, Any] | None = None) -> Path | None:
-    cfg = dict(cfg or {})
+    cfg = voice_settings(cfg)
     spoken = strip_speech(text)
     if not spoken:
         return None
@@ -203,6 +264,8 @@ def synthesize(text: str, cfg: dict[str, Any] | None = None) -> Path | None:
         rate,
         semitones=float(cfg.get("tts_pitch", DEFAULT_PITCH)),
         cutoff_hz=float(cfg.get("tts_lowpass_hz", DEFAULT_LOWPASS)),
+        slower=float(cfg.get("tts_slower", 1.06)),
+        warmth_db=float(cfg.get("tts_warmth_db", 0.0)),
     )
     _write_wav(path, shaped, rate)
     return path

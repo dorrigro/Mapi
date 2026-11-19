@@ -177,9 +177,42 @@ class NLU:
         self.identity = identity or {}
         self.root = root
         self.rng = random.Random(seed)
-        self.index = _Index(
-            [(intent.name, features(fold(skeleton(example)))) for intent in self.intents for example in intent.examples]
-        )
+        self._samples = [
+            (intent.name, features(fold(skeleton(example)))) for intent in self.intents for example in intent.examples
+        ]
+        self._learned: dict[tuple[str, str], Counter[str]] = {}
+        self.index = _Index(self._samples)
+
+    # ------------------------------------------------- aprendido no uso
+    def _learned_key(self, phrase: str, intent: str) -> tuple[str, str]:
+        return " ".join(fold(phrase).split()), intent
+
+    def _reindex(self) -> None:
+        self.index = _Index(self._samples + [(key[1], feats) for key, feats in self._learned.items()])
+
+    def learn(self, phrase: str, intent: str) -> bool:
+        """Frase confirmada pelo uso vira mais um exemplo do classificador (`learning.py`)."""
+        if intent not in self.by_name or self.by_name[intent].is_chat:
+            return False
+        key = self._learned_key(phrase, intent)
+        if key in self._learned:
+            return False
+        _original, folded = prepare(expand_shorthand(phrase))
+        feats = features(folded)
+        if not feats:
+            return False
+        self._learned[key] = feats
+        self._reindex()
+        return True
+
+    def unlearn(self, phrase: str, intent: str | None = None) -> int:
+        folded = " ".join(fold(phrase).split())
+        gone = [key for key in self._learned if key[0] == folded and (intent is None or key[1] == intent)]
+        for key in gone:
+            del self._learned[key]
+        if gone:
+            self._reindex()
+        return len(gone)
 
     # ---------------------------------------------------------- entender
     def parse(self, text: str) -> Understanding:

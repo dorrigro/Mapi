@@ -41,6 +41,7 @@ class ToolContext:
     memory: Any
     remote: Any = None
     scheduler: Any = None
+    home: Any = None
 
     @property
     def root(self) -> Path:
@@ -1719,6 +1720,10 @@ def build_registry(cfg) -> Registry:
     from .pc import PC_TOOLS, build_pc_tools
 
     tools.extend(tool for tool in build_pc_tools() if tool.name in PC_TOOLS)
+
+    from .hometools import build_home_tools
+
+    tools.extend(build_home_tools())
 
     from .uia import build_uia_tools
 
